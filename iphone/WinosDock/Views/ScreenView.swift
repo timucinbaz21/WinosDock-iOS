@@ -8,6 +8,14 @@ struct ScreenView: View {
     @State private var quality = "720p"
     @State private var fps = 30
     @State private var fullscreen = false
+    @State private var autoKeyboard = false
+    @State private var keyboardOpen = false
+    @State private var text = ""
+    @State private var lastSent = ""
+    @State private var ctrlSticky = false
+    @State private var shiftSticky = false
+    @State private var altSticky = false
+    @FocusState private var textFocused: Bool
 
     var body: some View {
         ZStack {
@@ -22,6 +30,7 @@ struct ScreenView: View {
             HelpSheet(title: "Ekran", text: HelpTexts.screen)
         }
         .onDisappear {
+            closeKeyboard()
             if connection.screenActive {
                 connection.stopScreen()
             }
@@ -40,7 +49,7 @@ struct ScreenView: View {
                 Text("İkincil Ekran")
                     .font(.title3.bold())
                     .foregroundColor(.wdText)
-                Text("PC ekranını telefonunda gör ve dokunarak tıklama yap.")
+                Text("PC ekranını telefonunda gör; dokunarak tıklama yap, klavyeyle yaz.")
                     .font(.footnote)
                     .foregroundColor(.wdMuted)
                     .multilineTextAlignment(.center)
@@ -73,6 +82,14 @@ struct ScreenView: View {
                     .disabled(connection.state != .paired)
                     .tint(.wdAccent)
                     .frame(maxWidth: 260)
+                Toggle("Dokununca klavye açılsın", isOn: $autoKeyboard)
+                    .disabled(connection.state != .paired)
+                    .tint(.wdAccent)
+                    .frame(maxWidth: 260)
+                Text("Açıkken yansıyan ekranda bir yere dokununca iPhone klavyesi açılır ve yazdıkların PC'ye gider. Kapalıyken üstteki klavye düğmesini kullan.")
+                    .font(.caption2)
+                    .foregroundColor(.wdFaint)
+                    .multilineTextAlignment(.center)
                 if let error = connection.screenError {
                     Text(error)
                         .font(.footnote)
@@ -118,6 +135,9 @@ struct ScreenView: View {
                 screenSize: CGSize(width: connection.screenWidthPixels, height: connection.screenHeightPixels),
                 onClick: { x, y, isDouble in
                     connection.clickMouse(button: "left", double: isDouble, x: x, y: y)
+                    if autoKeyboard && !keyboardOpen && !isDouble {
+                        openKeyboard()
+                    }
                 },
                 onScroll: { delta in
                     connection.scrollMouse(delta: delta)
@@ -132,6 +152,13 @@ struct ScreenView: View {
                         }
                         mirrorButton(system: "arrow.up.left.and.arrow.down.right") {
                             fullscreen = true
+                        }
+                        mirrorButton(system: keyboardOpen ? "keyboard.chevron.compact.down" : "keyboard") {
+                            if keyboardOpen {
+                                closeKeyboard()
+                            } else {
+                                openKeyboard()
+                            }
                         }
                         Spacer()
                         Text("Yansıtılıyor")
@@ -151,6 +178,13 @@ struct ScreenView: View {
                 } else {
                     HStack {
                         Spacer()
+                        mirrorButton(system: keyboardOpen ? "keyboard.chevron.compact.down" : "keyboard") {
+                            if keyboardOpen {
+                                closeKeyboard()
+                            } else {
+                                openKeyboard()
+                            }
+                        }
                         mirrorButton(system: "arrow.down.right.and.arrow.up.left") {
                             fullscreen = false
                         }
@@ -158,8 +192,185 @@ struct ScreenView: View {
                     .padding(12)
                 }
                 Spacer()
+                if keyboardOpen {
+                    keyboardBar
+                }
             }
         }
+    }
+
+    // MARK: - Ekran üstü klavye
+
+    private var keyboardBar: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    screenKey("Esc", key: "esc")
+                    screenKey("Tab", key: "tab")
+                    screenSticky("Ctrl", isOn: $ctrlSticky)
+                    screenSticky("⇧", isOn: $shiftSticky)
+                    screenSticky("Alt", isOn: $altSticky)
+                    screenKey("←", key: "left")
+                    screenKey("↑", key: "up")
+                    screenKey("↓", key: "down")
+                    screenKey("→", key: "right")
+                    screenKey("⌫", key: "backspace")
+                    screenKey("↵", key: "enter")
+                }
+                .padding(.horizontal, 10)
+            }
+            HStack(spacing: 8) {
+                TextField("PC'ye canlı yaz", text: $text)
+                    .focused($textFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .foregroundColor(.wdText)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.wdSurface2))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.wdBorder, lineWidth: 1))
+                    .onSubmit { tapKey("enter") }
+                    .onChange(of: text) { newValue in
+                        handleTextChange(newValue)
+                    }
+                Button("↵") { tapKey("enter") }
+                    .font(.title3)
+                    .foregroundColor(.wdAccent)
+                    .frame(minWidth: 44, minHeight: 44)
+                Button {
+                    closeKeyboard()
+                } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.title3)
+                        .foregroundColor(.wdMuted)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+        }
+        .padding(.top, 6)
+        .background(Color.black.opacity(0.7))
+    }
+
+    private func screenKey(_ title: String, key: String) -> some View {
+        Button {
+            tapKey(key)
+        } label: {
+            Text(title)
+                .font(.footnote.monospaced())
+                .foregroundColor(.wdText)
+                .frame(minWidth: 42, minHeight: 36)
+                .padding(.horizontal, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.wdSurface2))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func screenSticky(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            Text(title)
+                .font(.footnote.monospaced().bold())
+                .foregroundColor(isOn.wrappedValue ? Color.white : Color.wdText)
+                .frame(minWidth: 46, minHeight: 36)
+                .padding(.horizontal, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isOn.wrappedValue ? Color.wdAccent : Color.wdSurface2))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(isOn.wrappedValue ? Color.wdAccent : Color.wdBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func openKeyboard() {
+        keyboardOpen = true
+        DispatchQueue.main.async {
+            textFocused = true
+        }
+    }
+
+    private func closeKeyboard() {
+        textFocused = false
+        keyboardOpen = false
+        text = ""
+        lastSent = ""
+        ctrlSticky = false
+        shiftSticky = false
+        altSticky = false
+    }
+
+    private func activeModifiers() -> [String] {
+        var modifiers: [String] = []
+        if ctrlSticky {
+            modifiers.append("ctrl")
+        }
+        if shiftSticky {
+            modifiers.append("shift")
+        }
+        if altSticky {
+            modifiers.append("alt")
+        }
+        return modifiers
+    }
+
+    private func clearModifiers() {
+        ctrlSticky = false
+        shiftSticky = false
+        altSticky = false
+    }
+
+    /// Tek tuş gönderir; bekleyen Ctrl/Shift/Alt varsa tuşun etrafına bas-bırak ekler.
+    private func tapKey(_ name: String) {
+        let modifiers = activeModifiers()
+        for modifier in modifiers {
+            connection.keyEvent(modifier, action: "down")
+        }
+        connection.pressKey(name)
+        for modifier in modifiers.reversed() {
+            connection.keyEvent(modifier, action: "up")
+        }
+        clearModifiers()
+    }
+
+    /// iOS klavyesindeki değişikliği PC'ye anında yansıtır: eklenen kısmı yazar, silinenler için backspace gönderir.
+    private func handleTextChange(_ newValue: String) {
+        let oldValue = lastSent
+        if newValue == oldValue {
+            return
+        }
+        let oldChars = Array(oldValue)
+        let newChars = Array(newValue)
+        var prefix = 0
+        while prefix < oldChars.count && prefix < newChars.count && oldChars[prefix] == newChars[prefix] {
+            prefix += 1
+        }
+        let removals = oldChars.count - prefix
+        if removals > 0 {
+            for _ in 0..<removals {
+                connection.pressKey("backspace")
+            }
+        }
+        let remainder = String(newChars[prefix...])
+        if !remainder.isEmpty {
+            let modifiers = activeModifiers()
+            if modifiers.isEmpty {
+                connection.typeText(remainder)
+            } else {
+                for modifier in modifiers {
+                    connection.keyEvent(modifier, action: "down")
+                }
+                if remainder.count == 1, let ch = remainder.first, ch.isASCII, ch.isLetter || ch.isNumber {
+                    connection.pressKey(String(ch).lowercased())
+                } else {
+                    connection.typeText(remainder)
+                }
+                for modifier in modifiers.reversed() {
+                    connection.keyEvent(modifier, action: "up")
+                }
+                clearModifiers()
+            }
+        }
+        lastSent = newValue
     }
 
     private func mirrorButton(system: String, action: @escaping () -> Void) -> some View {
