@@ -420,7 +420,7 @@ struct ScreenSurfaceView: UIViewRepresentable {
     }
 }
 
-final class ScreenSurfaceUIView: UIView {
+final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     var onClick: ((Int, Int, Bool) -> Void)?
     var onScroll: ((Int) -> Void)?
     var screenSize: CGSize = .zero
@@ -429,13 +429,23 @@ final class ScreenSurfaceUIView: UIView {
     private var scrollRemainder: CGFloat = 0
     private var lastTwo: CGPoint = .zero
 
+    // İki parmakla yakınlaştırma (pinch) durumu; görüntü yalnızca imageView dönüşümüyle büyütülür.
+    private let minZoom: CGFloat = 1
+    private let maxZoom: CGFloat = 4
+    private var zoomScale: CGFloat = 1
+    private var zoomOffset: CGPoint = .zero
+    private var pinchStartScale: CGFloat = 1
+    private var pinchStartOffset: CGPoint = .zero
+    private var pinchAnchor: CGPoint = .zero
+    private var pinchActive = false
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
         isMultipleTouchEnabled = true
         imageView.contentMode = .scaleAspectFit
         imageView.frame = bounds
-        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.autoresizingMask = []
         addSubview(imageView)
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
@@ -445,11 +455,20 @@ final class ScreenSurfaceUIView: UIView {
         let panTwo = UIPanGestureRecognizer(target: self, action: #selector(handlePanTwo(_:)))
         panTwo.minimumNumberOfTouches = 2
         panTwo.maximumNumberOfTouches = 2
-        [tap, doubleTap, panTwo].forEach { addGestureRecognizer($0) }
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        panTwo.delegate = self
+        pinch.delegate = self
+        [tap, doubleTap, panTwo, pinch].forEach { addGestureRecognizer($0) }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageView.bounds = CGRect(origin: .zero, size: bounds.size)
+        applyZoom()
     }
 
     func setFrameImage(_ image: UIImage?) {
@@ -458,19 +477,44 @@ final class ScreenSurfaceUIView: UIView {
         }
     }
 
-    /// Görüntünün aspect-fit ile çizildiği dikdörtgen.
+    /// İki parmak hareketi hem kaydırma hem yakınlaştırma için birlikte tanınabilir.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return true
+    }
+
+    private func applyZoom() {
+        imageView.transform = CGAffineTransform(scaleX: zoomScale, y: zoomScale)
+        imageView.center = CGPoint(x: bounds.midX + zoomOffset.x, y: bounds.midY + zoomOffset.y)
+    }
+
+    private func clampZoomOffset() {
+        let maxX = max(0, bounds.width * (zoomScale - 1) / 2)
+        let maxY = max(0, bounds.height * (zoomScale - 1) / 2)
+        zoomOffset.x = min(maxX, max(-maxX, zoomOffset.x))
+        zoomOffset.y = min(maxY, max(-maxY, zoomOffset.y))
+    }
+
+    private func resetZoom() {
+        zoomScale = 1
+        zoomOffset = .zero
+        applyZoom()
+    }
+
+    /// Görüntünün aspect-fit ile çizildiği dikdörtgen (imageView'ın kendi koordinatlarında).
     private func imageRect() -> CGRect {
+        let local = imageView.bounds
         guard let image = imageView.image, image.size.width > 0, image.size.height > 0 else {
-            return bounds
+            return local
         }
-        let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+        let scale = min(local.width / image.size.width, local.height / image.size.height)
         let width = image.size.width * scale
         let height = image.size.height * scale
-        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        return CGRect(x: local.midX - width / 2, y: local.midY - height / 2, width: width, height: height)
     }
 
     private func mapPoint(_ gesture: UITapGestureRecognizer) -> (Int, Int)? {
-        let point = gesture.location(in: self)
+        // Dokunuşu imageView'ın kendi koordinatına çevir; böylece yakınlaştırma/gezinme doğru piksele gider.
+        let point = gesture.location(in: imageView)
         let rect = imageRect()
         guard rect.width > 0, rect.height > 0, rect.contains(point),
               screenSize.width > 1, screenSize.height > 1 else {
@@ -493,6 +537,38 @@ final class ScreenSurfaceUIView: UIView {
         }
     }
 
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            pinchActive = true
+            pinchStartScale = zoomScale
+            pinchStartOffset = zoomOffset
+            pinchAnchor = gesture.location(in: self)
+        case .changed:
+            let target = min(maxZoom, max(minZoom, pinchStartScale * gesture.scale))
+            let ratio = target / pinchStartScale
+            // Parmağın başladığı nokta sabit kalsın: görüntü merkezi o noktadan uzaklaşarak büyür.
+            let baseCenter = CGPoint(x: bounds.midX + pinchStartOffset.x, y: bounds.midY + pinchStartOffset.y)
+            let newCenter = CGPoint(
+                x: pinchAnchor.x + (baseCenter.x - pinchAnchor.x) * ratio,
+                y: pinchAnchor.y + (baseCenter.y - pinchAnchor.y) * ratio)
+            zoomScale = target
+            zoomOffset = CGPoint(x: newCenter.x - bounds.midX, y: newCenter.y - bounds.midY)
+            clampZoomOffset()
+            applyZoom()
+        case .ended, .cancelled, .failed:
+            pinchActive = false
+            if zoomScale <= minZoom + 0.02 {
+                resetZoom()
+            } else {
+                clampZoomOffset()
+                applyZoom()
+            }
+        default:
+            break
+        }
+    }
+
     @objc private func handlePanTwo(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
         switch gesture.state {
@@ -500,10 +576,20 @@ final class ScreenSurfaceUIView: UIView {
             lastTwo = .zero
             scrollRemainder = 0
         case .changed:
-            let step = translation.y - lastTwo.y
+            let step = translation - lastTwo
             lastTwo = translation
+            if zoomScale > 1.05 {
+                // Yakınlaştırılmış görüntüde iki parmak sürükleme görüntü içinde gezinir.
+                if !pinchActive {
+                    zoomOffset.x += step.x
+                    zoomOffset.y += step.y
+                    clampZoomOffset()
+                    applyZoom()
+                }
+                return
+            }
             // Parmak yukarı → sayfa aşağı (doğal kaydırma). Windows tekerlek birimi 120; her 16 pikselde bir tık.
-            scrollRemainder += step
+            scrollRemainder += step.y
             let ticks = (scrollRemainder / 16.0).rounded(.towardZero)
             scrollRemainder -= ticks * 16.0
             if ticks != 0 {
