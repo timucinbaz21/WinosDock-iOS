@@ -150,6 +150,9 @@ struct ScreenView: View {
                         openKeyboard()
                     }
                 },
+                onDrag: { action, x, y in
+                    connection.mouseDrag(action: action, x: x, y: y)
+                },
                 onScroll: { delta in
                     connection.scrollMouse(delta: delta)
                 })
@@ -402,11 +405,13 @@ struct ScreenSurfaceView: UIViewRepresentable {
     var image: UIImage?
     var screenSize: CGSize
     let onClick: (Int, Int, Bool) -> Void
+    let onDrag: (String, Int, Int) -> Void
     let onScroll: (Int) -> Void
 
     func makeUIView(context: Context) -> ScreenSurfaceUIView {
         let view = ScreenSurfaceUIView()
         view.onClick = onClick
+        view.onDrag = onDrag
         view.onScroll = onScroll
         view.screenSize = screenSize
         return view
@@ -415,6 +420,7 @@ struct ScreenSurfaceView: UIViewRepresentable {
     func updateUIView(_ uiView: ScreenSurfaceUIView, context: Context) {
         uiView.screenSize = screenSize
         uiView.onClick = onClick
+        uiView.onDrag = onDrag
         uiView.onScroll = onScroll
         uiView.setFrameImage(image)
     }
@@ -422,12 +428,15 @@ struct ScreenSurfaceView: UIViewRepresentable {
 
 final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     var onClick: ((Int, Int, Bool) -> Void)?
+    var onDrag: ((String, Int, Int) -> Void)?
     var onScroll: ((Int) -> Void)?
     var screenSize: CGSize = .zero
 
     private let imageView = UIImageView()
     private var scrollRemainder: CGFloat = 0
     private var lastTwo: CGPoint = .zero
+    private var dragging = false
+    private var lastDragPoint: (Int, Int)?
 
     // İki parmakla yakınlaştırma (pinch) durumu; görüntü yalnızca imageView dönüşümüyle büyütülür.
     private let minZoom: CGFloat = 1
@@ -452,13 +461,29 @@ final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         doubleTap.numberOfTapsRequired = 2
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: doubleTap)
+        let panOne = UIPanGestureRecognizer(target: self, action: #selector(handlePanOne(_:)))
+        panOne.minimumNumberOfTouches = 1
+        panOne.maximumNumberOfTouches = 1
+        panOne.delegate = self
         let panTwo = UIPanGestureRecognizer(target: self, action: #selector(handlePanTwo(_:)))
         panTwo.minimumNumberOfTouches = 2
         panTwo.maximumNumberOfTouches = 2
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         panTwo.delegate = self
         pinch.delegate = self
-        [tap, doubleTap, panTwo, pinch].forEach { addGestureRecognizer($0) }
+        [tap, doubleTap, panOne, panTwo, pinch].forEach { addGestureRecognizer($0) }
+    }
+
+    /// Görünümden ayrılırken basılı kalan fare düğmesini bırak (ör. yansıtma durdurulursa).
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil && dragging {
+            dragging = false
+            if let last = lastDragPoint {
+                onDrag?("end", last.0, last.1)
+            }
+            lastDragPoint = nil
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -512,9 +537,9 @@ final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         return CGRect(x: local.midX - width / 2, y: local.midY - height / 2, width: width, height: height)
     }
 
-    private func mapPoint(_ gesture: UITapGestureRecognizer) -> (Int, Int)? {
-        // Dokunuşu imageView'ın kendi koordinatına çevir; böylece yakınlaştırma/gezinme doğru piksele gider.
-        let point = gesture.location(in: imageView)
+    /// Dokunuşu (bu görünümün koordinatında) imageView'ın kendi koordinatına çevirir; böylece yakınlaştırma/gezinme doğru piksele gider.
+    private func mapPoint(at location: CGPoint) -> (Int, Int)? {
+        let point = imageView.convert(location, from: self)
         let rect = imageRect()
         guard rect.width > 0, rect.height > 0, rect.contains(point),
               screenSize.width > 1, screenSize.height > 1 else {
@@ -523,6 +548,41 @@ final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         let nx = min(1, max(0, (point.x - rect.minX) / rect.width))
         let ny = min(1, max(0, (point.y - rect.minY) / rect.height))
         return (Int(nx * (screenSize.width - 1)), Int(ny * (screenSize.height - 1)))
+    }
+
+    private func mapPoint(_ gesture: UITapGestureRecognizer) -> (Int, Int)? {
+        mapPoint(at: gesture.location(in: self))
+    }
+
+    /// Tablet tarzı tek parmak: bas → sürükle → bırak (pencere taşıma, metin seçme, kaydırıcı sürükleme).
+    @objc private func handlePanOne(_ gesture: UIPanGestureRecognizer) {
+        let location = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            guard !pinchActive, let (x, y) = mapPoint(at: location) else {
+                dragging = false
+                return
+            }
+            dragging = true
+            lastDragPoint = (x, y)
+            onDrag?("start", x, y)
+        case .changed:
+            guard dragging, let point = mapPoint(at: location) else { return }
+            if let last = lastDragPoint, last.0 == point.0, last.1 == point.1 { return }
+            lastDragPoint = point
+            onDrag?("move", point.0, point.1)
+        case .ended, .cancelled, .failed:
+            guard dragging else { return }
+            dragging = false
+            let end = mapPoint(at: location) ?? lastDragPoint
+            if let end {
+                lastDragPoint = end
+                onDrag?("end", end.0, end.1)
+            }
+            lastDragPoint = nil
+        default:
+            break
+        }
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {

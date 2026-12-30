@@ -130,6 +130,15 @@ final class ConnectionManager: ObservableObject {
         send(type: MessageTypes.inputMouseClick, payload: payload)
     }
 
+    /// Tablet tarzı doğrudan dokunma: start = parmak bas, move = sürükle, end = parmak kalk.
+    func mouseDrag(action: String, x: Int, y: Int) {
+        send(type: MessageTypes.inputMouseDrag, payload: [
+            "action": .string(action),
+            "x": .number(Double(x)),
+            "y": .number(Double(y)),
+        ])
+    }
+
     // MARK: - Ekran yansıtma (FAZ 3)
 
     func startScreen(quality: String = "720p", fps: Int = 30, display: String = "primary") {
