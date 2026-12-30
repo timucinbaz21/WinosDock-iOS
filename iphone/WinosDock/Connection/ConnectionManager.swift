@@ -20,6 +20,11 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var host: String?
     @Published private(set) var pointerSensitivity: Double = 1.0
+    @Published private(set) var screenActive = false
+    @Published private(set) var screenImage: UIImage?
+    @Published private(set) var screenWidthPixels = 0
+    @Published private(set) var screenHeightPixels = 0
+    @Published private(set) var screenError: String?
 
     private var port: Int = ProtocolConstants.defaultPort
     private var fingerprint: String?
@@ -81,6 +86,7 @@ final class ConnectionManager: ObservableObject {
         state = .disconnected
         dockApps = []
         media = nil
+        resetScreen()
     }
 
     // MARK: - Komutlar
@@ -115,8 +121,32 @@ final class ConnectionManager: ObservableObject {
         send(type: MessageTypes.inputMouseMove, payload: ["dx": .number(Double(dx)), "dy": .number(Double(dy))])
     }
 
-    func clickMouse(button: String, double: Bool = false) {
-        send(type: MessageTypes.inputMouseClick, payload: ["button": .string(button), "double": .bool(double)])
+    func clickMouse(button: String, double: Bool = false, x: Int? = nil, y: Int? = nil) {
+        var payload: [String: JSONValue] = ["button": .string(button), "double": .bool(double)]
+        if let x, let y {
+            payload["x"] = .number(Double(x))
+            payload["y"] = .number(Double(y))
+        }
+        send(type: MessageTypes.inputMouseClick, payload: payload)
+    }
+
+    // MARK: - Ekran yansıtma (FAZ 3)
+
+    func startScreen(quality: String = "720p", fps: Int = 30) {
+        screenError = nil
+        send(type: MessageTypes.screenStart, payload: ["quality": .string(quality), "fps": .number(Double(fps))])
+    }
+
+    func stopScreen() {
+        send(type: MessageTypes.screenStop)
+    }
+
+    private func resetScreen() {
+        screenActive = false
+        screenImage = nil
+        screenWidthPixels = 0
+        screenHeightPixels = 0
+        screenError = nil
     }
 
     func scrollMouse(delta: Int) {
@@ -162,6 +192,7 @@ final class ConnectionManager: ObservableObject {
         }
 
         let task = session.webSocketTask(with: url)
+        task.maximumMessageSize = 4 * 1024 * 1024
         socket = task
         task.resume()
         state = .connected
@@ -185,7 +216,11 @@ final class ConnectionManager: ObservableObject {
                     case .string(let text):
                         self.handle(text: text)
                     case .data(let data):
-                        self.handle(text: String(decoding: data, as: UTF8.self))
+                        if self.isScreenFrame(data) {
+                            self.handleScreenFrame(data)
+                        } else {
+                            self.handle(text: String(decoding: data, as: UTF8.self))
+                        }
                     @unknown default:
                         break
                     }
@@ -226,13 +261,56 @@ final class ConnectionManager: ObservableObject {
             if let value = envelope.payload?.objectValue?["pointerSensitivity"]?.doubleValue {
                 pointerSensitivity = min(3.0, max(0.5, value))
             }
+        case MessageTypes.screenStarted:
+            if let object = envelope.payload?.objectValue {
+                if let width = object["screenWidth"]?.doubleValue, let height = object["screenHeight"]?.doubleValue {
+                    screenWidthPixels = Int(width)
+                    screenHeightPixels = Int(height)
+                }
+            }
+            screenError = nil
+            screenActive = true
+        case MessageTypes.screenStopped:
+            screenActive = false
+            screenImage = nil
         case MessageTypes.error:
             if let payload: ErrorPayload = decodePayload(ErrorPayload.self, from: envelope.payload) {
                 lastError = "\(payload.code): \(payload.message)"
+                if payload.code == "E007" || payload.code == "E011" {
+                    screenActive = false
+                    screenImage = nil
+                    screenError = payload.message
+                }
             }
         default:
             break
         }
+    }
+
+    private func isScreenFrame(_ data: Data) -> Bool {
+        data.count > 16 && data[data.startIndex + 16] == 0xFF && data[data.startIndex + 17] == 0xD8
+    }
+
+    /// İkili kare: 16 bayt büyük-endian başlık (ekranW, ekranH, kareW, kareH) + JPEG.
+    private func handleScreenFrame(_ data: Data) {
+        guard data.count > 16 else { return }
+        let base = data.startIndex
+        func int32(_ offset: Int) -> Int {
+            let b0 = Int(data[base + offset]) << 24
+            let b1 = Int(data[base + offset + 1]) << 16
+            let b2 = Int(data[base + offset + 2]) << 8
+            let b3 = Int(data[base + offset + 3])
+            return b0 | b1 | b2 | b3
+        }
+        let screenWidth = int32(0)
+        let screenHeight = int32(4)
+        let jpeg = data.subdata(in: (base + 16)..<data.endIndex)
+        guard let image = UIImage(data: jpeg) else { return }
+        if screenWidth > 0 && screenHeight > 0 {
+            screenWidthPixels = screenWidth
+            screenHeightPixels = screenHeight
+        }
+        screenImage = image
     }
 
     private func markPaired() {
@@ -289,6 +367,7 @@ final class ConnectionManager: ObservableObject {
         if let urlError = error as? URLError, urlError.code == .cancelled {
             return
         }
+        resetScreen()
         if state != .disconnected {
             state = .disconnected
         }
