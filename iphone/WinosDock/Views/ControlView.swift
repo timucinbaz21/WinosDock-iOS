@@ -1,20 +1,25 @@
 import SwiftUI
 import UIKit
 
-/// FAZ 4 — Uzaktan Kontrol sekmesi: dokunmatik alan fare olur, düğmeler tıklama, klavye metin gönderir.
+/// FAZ 4 — Uzaktan Kontrol sekmesi: dokunmatik alan fare olur, özel tuşlar ve canlı klavye metin gönderir.
 struct ControlView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @State private var showHelp = false
     @State private var keyboardOpen = false
     @State private var text = ""
+    @State private var lastSent = ""
+    @State private var ctrlSticky = false
+    @State private var shiftSticky = false
+    @State private var altSticky = false
     @FocusState private var textFocused: Bool
 
     var body: some View {
         ZStack {
             Color.wdBackground.ignoresSafeArea()
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 header
                 touchArea
+                keysRow
                 buttons
                 if keyboardOpen {
                     textBar
@@ -60,7 +65,7 @@ struct ControlView: View {
                 onScroll: { delta in connection.scrollMouse(delta: delta) })
             VStack(spacing: 6) {
                 Image(systemName: "cursorarrow.rays")
-                    .font(.system(size: 34))
+                    .font(.system(size: 32))
                     .foregroundColor(.wdFaint)
                 Text("Sürükle: imleç · Tek dokun: sol tık\nÇift dokun: çift tık · İki parmak: kaydır")
                     .font(.caption2)
@@ -70,6 +75,25 @@ struct ControlView: View {
             .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var keysRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                keyButton("Esc", key: "esc")
+                keyButton("Tab", key: "tab")
+                stickyButton("Ctrl", isOn: $ctrlSticky)
+                stickyButton("⇧", isOn: $shiftSticky)
+                stickyButton("Alt", isOn: $altSticky)
+                keyButton("←", key: "left")
+                keyButton("↑", key: "up")
+                keyButton("↓", key: "down")
+                keyButton("→", key: "right")
+                keyButton("⌫", key: "backspace")
+                keyButton("↵", key: "enter")
+            }
+        }
+        .frame(height: 40)
     }
 
     private var buttons: some View {
@@ -99,9 +123,39 @@ struct ControlView: View {
         .buttonStyle(.plain)
     }
 
+    private func keyButton(_ title: String, key: String) -> some View {
+        Button {
+            tapKey(key)
+        } label: {
+            Text(title)
+                .font(.footnote.monospaced())
+                .foregroundColor(.wdText)
+                .frame(minWidth: 42, minHeight: 36)
+                .padding(.horizontal, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.wdSurface2))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stickyButton(_ title: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            Text(title)
+                .font(.footnote.monospaced().bold())
+                .foregroundColor(isOn.wrappedValue ? Color.white : Color.wdText)
+                .frame(minWidth: 46, minHeight: 36)
+                .padding(.horizontal, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isOn.wrappedValue ? Color.wdAccent : Color.wdSurface2))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(isOn.wrappedValue ? Color.wdAccent : Color.wdBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var textBar: some View {
         HStack(spacing: 8) {
-            TextField("PC'ye yazılacak metin", text: $text)
+            TextField("PC'ye canlı yaz", text: $text)
                 .focused($textFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
@@ -109,18 +163,89 @@ struct ControlView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.wdSurface2))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.wdBorder, lineWidth: 1))
-                .onSubmit { sendText() }
-            Button("Gönder") { sendText() }
+                .onSubmit { tapKey("enter") }
+                .onChange(of: text) { newValue in
+                    handleTextChange(newValue)
+                }
+            Button("↵") { tapKey("enter") }
+                .font(.title3)
                 .foregroundColor(.wdAccent)
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
         }
     }
 
-    private func sendText() {
-        let value = text
-        guard !value.isEmpty else { return }
-        connection.typeText(value)
-        text = ""
+    private func activeModifiers() -> [String] {
+        var modifiers: [String] = []
+        if ctrlSticky {
+            modifiers.append("ctrl")
+        }
+        if shiftSticky {
+            modifiers.append("shift")
+        }
+        if altSticky {
+            modifiers.append("alt")
+        }
+        return modifiers
+    }
+
+    private func clearModifiers() {
+        ctrlSticky = false
+        shiftSticky = false
+        altSticky = false
+    }
+
+    /// Tek tuş gönderir; bekleyen Ctrl/Shift/Alt varsa tuşun etrafına bas-bırak ekler.
+    private func tapKey(_ name: String) {
+        let modifiers = activeModifiers()
+        for modifier in modifiers {
+            connection.keyEvent(modifier, action: "down")
+        }
+        connection.pressKey(name)
+        for modifier in modifiers.reversed() {
+            connection.keyEvent(modifier, action: "up")
+        }
+        clearModifiers()
+    }
+
+    /// iOS klavyesindeki değişikliği PC'ye anında yansıtır: eklenen kısmı yazar, silinenler için backspace gönderir.
+    private func handleTextChange(_ newValue: String) {
+        let oldValue = lastSent
+        if newValue == oldValue {
+            return
+        }
+        let oldChars = Array(oldValue)
+        let newChars = Array(newValue)
+        var prefix = 0
+        while prefix < oldChars.count && prefix < newChars.count && oldChars[prefix] == newChars[prefix] {
+            prefix += 1
+        }
+        let removals = oldChars.count - prefix
+        if removals > 0 {
+            for _ in 0..<removals {
+                connection.pressKey("backspace")
+            }
+        }
+        let remainder = String(newChars[prefix...])
+        if !remainder.isEmpty {
+            let modifiers = activeModifiers()
+            if modifiers.isEmpty {
+                connection.typeText(remainder)
+            } else {
+                for modifier in modifiers {
+                    connection.keyEvent(modifier, action: "down")
+                }
+                if remainder.count == 1, let ch = remainder.first, ch.isASCII, ch.isLetter || ch.isNumber {
+                    connection.pressKey(String(ch).lowercased())
+                } else {
+                    connection.typeText(remainder)
+                }
+                for modifier in modifiers.reversed() {
+                    connection.keyEvent(modifier, action: "up")
+                }
+                clearModifiers()
+            }
+        }
+        lastSent = newValue
     }
 }
 
@@ -232,8 +357,8 @@ final class TouchpadUIView: UIView {
         case .changed:
             let step = translation.y - lastTwo.y
             lastTwo = translation
-            // Parmak yukarı → tekerlek aşağı (iOS'taki doğal kaydırma gibi).
-            scrollRemainder += step / 6.0
+            // Parmak yukarı → tekerlek aşağı (iOS'taki doğal kaydırma gibi). Hızlı kaydırma için her 2 pikselde bir tık.
+            scrollRemainder += step / 2.0
             let delta = scrollRemainder.rounded(.towardZero)
             scrollRemainder -= delta
             if delta != 0 {

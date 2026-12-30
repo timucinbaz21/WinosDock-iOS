@@ -32,6 +32,7 @@ enum MessageTypes {
     static let inputMouseMove = "input.mouseMove"
     static let inputMouseClick = "input.mouseClick"
     static let inputMouseScroll = "input.mouseScroll"
+    static let inputKey = "input.key"
     static let inputText = "input.text"
 }
 

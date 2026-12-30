@@ -128,6 +128,16 @@ final class ConnectionManager: ObservableObject {
         send(type: MessageTypes.inputText, payload: ["text": .string(text)])
     }
 
+    /// Tek başına tuş (bas-bırak).
+    func pressKey(_ key: String) {
+        send(type: MessageTypes.inputKey, payload: ["key": .string(key)])
+    }
+
+    /// Modifier tuşunu basılı tut / bırak (ctrl, shift, alt).
+    func keyEvent(_ key: String, action: String) {
+        send(type: MessageTypes.inputKey, payload: ["key": .string(key), "action": .string(action)])
+    }
+
     // MARK: - Soket
 
     private func openSocket() {
