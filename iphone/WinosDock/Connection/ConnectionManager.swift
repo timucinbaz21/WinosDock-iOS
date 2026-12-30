@@ -132,9 +132,13 @@ final class ConnectionManager: ObservableObject {
 
     // MARK: - Ekran yansıtma (FAZ 3)
 
-    func startScreen(quality: String = "720p", fps: Int = 30) {
+    func startScreen(quality: String = "720p", fps: Int = 30, display: String = "primary") {
         screenError = nil
-        send(type: MessageTypes.screenStart, payload: ["quality": .string(quality), "fps": .number(Double(fps))])
+        send(type: MessageTypes.screenStart, payload: [
+            "quality": .string(quality),
+            "fps": .number(Double(fps)),
+            "display": .string(display),
+        ])
     }
 
     func stopScreen() {

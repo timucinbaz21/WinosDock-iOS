@@ -7,6 +7,7 @@ struct ScreenView: View {
     @State private var showHelp = false
     @State private var quality = "720p"
     @State private var fps = 30
+    @State private var display = "secondary"
     @State private var fullscreen = false
     @State private var autoKeyboard = false
     @State private var keyboardOpen = false
@@ -58,6 +59,16 @@ struct ScreenView: View {
                         .font(.caption)
                         .foregroundColor(.wdWarning)
                 }
+                Picker("Hedef ekran", selection: $display) {
+                    Text("Ana ekran").tag("primary")
+                    Text("İkincil ekran (sanal)").tag("secondary")
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 260)
+                Text("İkincil ekran seçiliyse telefon PC'nin sanal ikinci monitörünü gösterir; pencereleri oraya sürükleyebilirsin. Yoksa hata verir.")
+                    .font(.caption2)
+                    .foregroundColor(.wdFaint)
+                    .multilineTextAlignment(.center)
                 Picker("Kalite", selection: $quality) {
                     Text("720p").tag("720p")
                     Text("1080p").tag("1080p")
@@ -74,7 +85,7 @@ struct ScreenView: View {
                     get: { connection.screenActive },
                     set: { isOn in
                         if isOn {
-                            connection.startScreen(quality: quality, fps: fps)
+                            connection.startScreen(quality: quality, fps: fps, display: display)
                         } else {
                             connection.stopScreen()
                         }
