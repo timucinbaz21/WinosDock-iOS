@@ -1,0 +1,29 @@
+disabled_rules:
+  - trailing_comma
+  - todo
+opt_in_rules:
+  - empty_count
+  - explicit_init
+  - first_where
+  - force_unwrapping
+  - private_outlet
+  - redundant_nil_coalescing
+line_length:
+  warning: 120
+  error: 160
+file_length:
+  warning: 400
+  error: 450
+type_body_length:
+  warning: 300
+  error: 350
+function_body_length:
+  warning: 40
+  error: 60
+identifier_name:
+  min_length:
+    warning: 2
+  excluded:
+    - id
+    - dx
+    - dy

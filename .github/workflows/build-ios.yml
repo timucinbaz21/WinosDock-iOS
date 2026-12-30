@@ -1,0 +1,73 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:   # Sadece elle tetiklendiğinde çalışır
+  push:
+    branches: [ main ]
+    paths:
+      - 'iphone/**'
+      - 'project.yml'
+      - 'WinosDock/**'
+      - 'WinosDockTests/**'
+      - '.github/workflows/build-ios.yml'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up XcodeGen
+        run: brew install xcodegen
+        continue-on-error: true
+
+      - name: Generate Xcode project (project.yml varsa)
+        run: |
+          if [ -f project.yml ]; then
+            xcodegen generate
+          elif [ -f iphone/project.yml ]; then
+            cd iphone && xcodegen generate && cd ..
+          else
+            echo "project.yml yok, mevcut .xcodeproj kullanılacak"
+          fi
+
+      - name: Locate Xcode project
+        id: locate
+        run: |
+          if [ -d iphone/WinosDock.xcodeproj ]; then
+            echo "projdir=iphone" >> $GITHUB_OUTPUT
+            echo "projpath=iphone/WinosDock.xcodeproj" >> $GITHUB_OUTPUT
+          else
+            echo "projdir=." >> $GITHUB_OUTPUT
+            echo "projpath=WinosDock.xcodeproj" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build (unsigned archive)
+        run: |
+          cd ${{ steps.locate.outputs.projdir }}
+          xcodebuild clean archive \
+            -project $(basename ${{ steps.locate.outputs.projpath }}) \
+            -scheme WinosDock \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -archivePath $PWD/build/WinosDock.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          cd ${{ steps.locate.outputs.projdir }}
+          mkdir -p Payload
+          cp -R build/WinosDock.xcarchive/Products/Applications/WinosDock.app Payload/
+          zip -r ../WinosDock-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinosDock-unsigned-ipa
+          path: WinosDock-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
