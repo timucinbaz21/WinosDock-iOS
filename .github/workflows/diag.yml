@@ -1,12 +1,20 @@
-name: Diag
+name: Diag2
 on:
   workflow_dispatch:
 jobs:
-  hello:
-    runs-on: ubuntu-latest
+  m26:
+    runs-on: macos-26
     steps:
-      - run: echo hello
-  mac:
-    runs-on: macos-15
+      - run: sw_vers
+  m26intel:
+    runs-on: macos-26-intel
     steps:
-      - run: sw_vers && xcodebuild -version
+      - run: sw_vers
+  m15intel:
+    runs-on: macos-15-intel
+    steps:
+      - run: sw_vers
+  mlatest:
+    runs-on: macos-latest
+    steps:
+      - run: sw_vers
