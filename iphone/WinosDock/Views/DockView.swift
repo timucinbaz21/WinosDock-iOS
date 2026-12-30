@@ -6,6 +6,9 @@ struct DockView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @Binding var showConnect: Bool
     @State private var showHelp = false
+    @State private var isDragging = false
+    @State private var seekPosition: Double = 0
+    @State private var pendingSeek: Double?
 
     var body: some View {
         ZStack {
@@ -143,10 +146,35 @@ struct DockView: View {
                 Text(media.artist?.isEmpty == false ? media.artist ?? "" : "—")
                     .font(.caption)
                     .foregroundColor(.wdMuted)
-                ProgressView(value: media.duration > 0 ? min(media.position, media.duration) : 0, total: max(media.duration, 1))
+                Slider(
+                    value: Binding(
+                        get: { displayedPosition(media) },
+                        set: { value in
+                            isDragging = true
+                            pendingSeek = nil
+                            seekPosition = value
+                        }),
+                    in: 0...max(media.duration, 0.001),
+                    onEditingChanged: { editing in
+                        if editing {
+                            isDragging = true
+                            pendingSeek = nil
+                            seekPosition = min(max(media.position, 0), max(media.duration, 0.001))
+                        } else {
+                            let target = seekPosition
+                            isDragging = false
+                            pendingSeek = target
+                            connection.seek(to: target)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                if pendingSeek == target {
+                                    pendingSeek = nil
+                                }
+                            }
+                        }
+                    })
                     .tint(.wdAccent)
                 HStack {
-                    Text(formatTime(media.position))
+                    Text(formatTime(displayedPosition(media)))
                     Spacer()
                     Text(formatTime(media.duration))
                 }
@@ -183,6 +211,21 @@ struct DockView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .wdCard()
+        .onChange(of: connection.media?.position) { newValue in
+            if let pending = pendingSeek, let newValue, abs(newValue - pending) < 2.0 {
+                pendingSeek = nil
+            }
+        }
+    }
+
+    private func displayedPosition(_ media: MediaState) -> Double {
+        if isDragging {
+            return seekPosition
+        }
+        if let pending = pendingSeek {
+            return pending
+        }
+        return min(max(media.position, 0), max(media.duration, 0.001))
     }
 
     private func mediaButton(_ systemName: String, action: @escaping () -> Void) -> some View {

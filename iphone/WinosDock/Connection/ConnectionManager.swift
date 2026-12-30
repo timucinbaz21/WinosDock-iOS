@@ -100,6 +100,10 @@ final class ConnectionManager: ObservableObject {
         send(type: MessageTypes.mediaCommand, payload: ["action": .string(action)])
     }
 
+    func seek(to position: Double) {
+        send(type: MessageTypes.mediaCommand, payload: ["action": .string("seek"), "position": .number(position)])
+    }
+
     func setVolume(_ volume: Double) {
         send(type: MessageTypes.mediaVolume, payload: ["volume": .number(volume)])
     }
