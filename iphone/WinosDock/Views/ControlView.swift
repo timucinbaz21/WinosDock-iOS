@@ -357,12 +357,12 @@ final class TouchpadUIView: UIView {
         case .changed:
             let step = translation.y - lastTwo.y
             lastTwo = translation
-            // Parmak yukarı → tekerlek aşağı (iOS'taki doğal kaydırma gibi). Hızlı kaydırma için her 2 pikselde bir tık.
-            scrollRemainder += step / 2.0
-            let delta = scrollRemainder.rounded(.towardZero)
-            scrollRemainder -= delta
-            if delta != 0 {
-                onScroll?(Int(delta))
+            // Parmak yukarı → sayfa aşağı (doğal kaydırma). Windows tekerlek birimi 120'dir; her 16 pikselde bir tık.
+            scrollRemainder += step
+            let ticks = (scrollRemainder / 16.0).rounded(.towardZero)
+            scrollRemainder -= ticks * 16.0
+            if ticks != 0 {
+                onScroll?(Int(ticks) * 120)
             }
         case .ended, .cancelled, .failed:
             lastTwo = .zero
