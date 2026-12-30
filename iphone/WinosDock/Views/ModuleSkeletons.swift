@@ -59,52 +59,6 @@ struct ScreenView: View {
     }
 }
 
-/// Uzaktan Kontrol sekmesi — fare/klavye enjeksiyonu FAZ 4'te bağlanır.
-struct ControlView: View {
-    @State private var showHelp = false
-
-    var body: some View {
-        ZStack {
-            Color.wdBackground.ignoresSafeArea()
-            VStack(spacing: 16) {
-                HStack {
-                    Text("Kontrol")
-                        .font(.title2.bold())
-                        .foregroundColor(.wdText)
-                    Spacer()
-                    Button {
-                        showHelp = true
-                    } label: {
-                        Image(systemName: "questionmark.circle")
-                            .font(.title3)
-                            .foregroundColor(.wdMuted)
-                            .frame(width: 44, height: 44)
-                    }
-                }
-                VStack(spacing: 12) {
-                    Image(systemName: "cursorarrow.rays")
-                        .font(.system(size: 46))
-                        .foregroundColor(.wdFaint)
-                    Text("Uzaktan Kontrol")
-                        .font(.title3.bold())
-                        .foregroundColor(.wdText)
-                    Text("Dokunmatik alan fare olur, sistem klavyesi metin gönderir. Bu modül FAZ 4'te etkinleşir.")
-                        .font(.footnote)
-                        .foregroundColor(.wdMuted)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .wdCard()
-                Spacer()
-            }
-            .padding(16)
-        }
-        .sheet(isPresented: $showHelp) {
-            HelpSheet(title: "Kontrol", text: HelpTexts.control)
-        }
-    }
-}
-
 /// Kamera & Mikrofon sekmesi — WebRTC yayını FAZ 5'te bağlanır.
 struct CameraView: View {
     @State private var showHelp = false

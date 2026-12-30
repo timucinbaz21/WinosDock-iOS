@@ -28,6 +28,11 @@ enum MessageTypes {
     static let mediaCommand = "media.command"
     static let mediaVolume = "media.volume"
     static let mediaCommandAck = "media.commandAck"
+    static let settingsChanged = "settings.changed"
+    static let inputMouseMove = "input.mouseMove"
+    static let inputMouseClick = "input.mouseClick"
+    static let inputMouseScroll = "input.mouseScroll"
+    static let inputText = "input.text"
 }
 
 /// Zarf: { "v":1, "type":"...", "id":"uuid", "ts":..., "payload":{...} }

@@ -19,6 +19,7 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var media: MediaState?
     @Published private(set) var lastError: String?
     @Published private(set) var host: String?
+    @Published private(set) var pointerSensitivity: Double = 1.0
 
     private var port: Int = ProtocolConstants.defaultPort
     private var fingerprint: String?
@@ -108,6 +109,25 @@ final class ConnectionManager: ObservableObject {
         send(type: MessageTypes.mediaVolume, payload: ["volume": .number(volume)])
     }
 
+    // MARK: - Uzaktan kontrol (FAZ 4)
+
+    func moveMouse(dx: Int, dy: Int) {
+        send(type: MessageTypes.inputMouseMove, payload: ["dx": .number(Double(dx)), "dy": .number(Double(dy))])
+    }
+
+    func clickMouse(button: String, double: Bool = false) {
+        send(type: MessageTypes.inputMouseClick, payload: ["button": .string(button), "double": .bool(double)])
+    }
+
+    func scrollMouse(delta: Int) {
+        send(type: MessageTypes.inputMouseScroll, payload: ["delta": .number(Double(delta))])
+    }
+
+    func typeText(_ text: String) {
+        guard !text.isEmpty else { return }
+        send(type: MessageTypes.inputText, payload: ["text": .string(text)])
+    }
+
     // MARK: - Soket
 
     private func openSocket() {
@@ -191,6 +211,10 @@ final class ConnectionManager: ObservableObject {
         case MessageTypes.mediaState:
             if let payload: MediaState = decodePayload(MediaState.self, from: envelope.payload) {
                 media = payload
+            }
+        case MessageTypes.settingsChanged:
+            if let value = envelope.payload?.objectValue?["pointerSensitivity"]?.doubleValue {
+                pointerSensitivity = min(3.0, max(0.5, value))
             }
         case MessageTypes.error:
             if let payload: ErrorPayload = decodePayload(ErrorPayload.self, from: envelope.payload) {
