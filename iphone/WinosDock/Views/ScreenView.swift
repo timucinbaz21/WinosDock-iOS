@@ -576,7 +576,7 @@ final class ScreenSurfaceUIView: UIView, UIGestureRecognizerDelegate {
             lastTwo = .zero
             scrollRemainder = 0
         case .changed:
-            let step = translation - lastTwo
+            let step = CGPoint(x: translation.x - lastTwo.x, y: translation.y - lastTwo.y)
             lastTwo = translation
             if zoomScale > 1.05 {
                 // Yakınlaştırılmış görüntüde iki parmak sürükleme görüntü içinde gezinir.
