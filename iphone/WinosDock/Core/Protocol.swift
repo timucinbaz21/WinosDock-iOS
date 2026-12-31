@@ -39,6 +39,7 @@ enum MessageTypes {
     static let inputMouseScroll = "input.mouseScroll"
     static let inputKey = "input.key"
     static let inputText = "input.text"
+    static let inputTextFocus = "input.textFocus"
     static let cameraStart = "camera.start"
     static let cameraStop = "camera.stop"
     static let cameraSwitch = "camera.switch"

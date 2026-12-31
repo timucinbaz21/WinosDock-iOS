@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// QR okutma + mDNS keşfi + elle bağlantı (FAZ 1).
+/// QR okutma + mDNS keşfi + elle bağlantı (FAZ 1). iOS Ayarlar tarzı gruplanmış liste.
 struct ConnectView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @Environment(\.dismiss) private var dismiss
@@ -13,16 +13,104 @@ struct ConnectView: View {
 
     var body: some View {
         NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    statusCard
-                    qrCard
-                    discoveredCard
-                    manualCard
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(statusText)
+                            .font(.headline)
+                            .foregroundColor(.wdText)
+                        if let error = connection.lastError {
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundColor(.wdWarning)
+                        }
+                        Text("Telefon ve bilgisayar aynı Wi-Fi ağında olmalı. Bağlantı wss:// ve sertifika parmak izi doğrulamasıyla kurulur.")
+                            .font(.footnote)
+                            .foregroundColor(.wdMuted)
+                    }
+                    .padding(.vertical, 2)
                 }
-                .padding(16)
+                Section {
+                    Text("Windows uygulamasında Cihaz ekranından QR oluştur ve buradan okut. Token tek kullanımlıktır ve 5 dakika geçerlidir.")
+                        .font(.footnote)
+                        .foregroundColor(.wdMuted)
+                    Button {
+                        showScanner = true
+                    } label: {
+                        Label("QR Okut", systemImage: "qrcode.viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.wdAccent)
+                } header: {
+                    Text("QR ile eşleştir")
+                }
+                Section {
+                    if discoverer.services.isEmpty {
+                        HStack(spacing: 8) {
+                            if discoverer.isSearching {
+                                ProgressView()
+                            }
+                            Text(discoverer.isSearching ? "Aranıyor…" : "Cihaz bulunamadı. Aynı ağda olduğundan emin ol.")
+                                .font(.footnote)
+                                .foregroundColor(.wdMuted)
+                        }
+                    } else {
+                        ForEach(discoverer.services) { service in
+                            Button {
+                                if let host = service.host, let port = service.port {
+                                    let cleanHost = host.hasSuffix(".") ? String(host.dropLast()) : host
+                                    connection.connectKnown(host: cleanHost, port: port)
+                                }
+                            } label: {
+                                HStack {
+                                    Image(systemName: "desktopcomputer")
+                                        .foregroundColor(.wdAccent)
+                                    Text(service.name)
+                                        .foregroundColor(.wdText)
+                                    Spacer()
+                                    Text(service.host.map { "\($0):\(service.port ?? 0)" } ?? "çözümleniyor…")
+                                        .font(.caption)
+                                        .foregroundColor(.wdMuted)
+                                }
+                                .frame(minHeight: 40)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Bulunan bilgisayarlar")
+                }
+                Section {
+                    TextField("Sunucu adresi (192.168.1.10)", text: $host)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Port", text: $portText)
+                        .keyboardType(.numberPad)
+                    TextField("Token (opsiyonel)", text: $token)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                    TextField("Sertifika parmak izi (sha256:…)", text: $fingerprint)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        connection.connect(
+                            host: host.trimmingCharacters(in: .whitespaces),
+                            port: Int(portText) ?? ProtocolConstants.defaultPort,
+                            token: token.isEmpty ? nil : token,
+                            fingerprint: fingerprint.isEmpty ? nil : fingerprint)
+                    } label: {
+                        Text("Bağlan")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.wdAccent)
+                    .disabled(host.isEmpty || fingerprint.isEmpty)
+                } header: {
+                    Text("Elle bağlan")
+                }
             }
-            .background(Color.wdBackground.ignoresSafeArea())
             .navigationTitle("Bağlan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -32,6 +120,7 @@ struct ConnectView: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
         .sheet(isPresented: $showScanner) {
             QrScannerView { code in
                 showScanner = false
@@ -49,24 +138,6 @@ struct ConnectView: View {
         }
     }
 
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(statusText)
-                .font(.headline)
-                .foregroundColor(.wdText)
-            if let error = connection.lastError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundColor(.wdWarning)
-            }
-            Text("Telefon ve bilgisayar aynı Wi-Fi ağında olmalı. Bağlantı wss:// ve sertifika parmak izi doğrulamasıyla kurulur.")
-                .font(.footnote)
-                .foregroundColor(.wdMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
-    }
-
     private var statusText: String {
         switch connection.state {
         case .paired:
@@ -80,115 +151,5 @@ struct ConnectView: View {
         case .disconnected:
             return "Bağlı değil"
         }
-    }
-
-    private var qrCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("QR ile eşleştir")
-                .font(.headline)
-                .foregroundColor(.wdText)
-            Text("Windows uygulamasında Cihaz ekranından QR oluştur ve buradan okut. Token tek kullanımlıktır ve 5 dakika geçerlidir.")
-                .font(.footnote)
-                .foregroundColor(.wdMuted)
-            Button {
-                showScanner = true
-            } label: {
-                Label("QR Okut", systemImage: "qrcode.viewfinder")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.wdAccent)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
-    }
-
-    private var discoveredCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Bulunan bilgisayarlar")
-                    .font(.headline)
-                    .foregroundColor(.wdText)
-                Spacer()
-                if discoverer.isSearching {
-                    ProgressView()
-                        .tint(.wdAccent)
-                }
-            }
-            if discoverer.services.isEmpty {
-                Text(discoverer.isSearching ? "Aranıyor…" : "Cihaz bulunamadı. Aynı ağda olduğundan emin ol.")
-                    .font(.footnote)
-                    .foregroundColor(.wdMuted)
-            } else {
-                ForEach(discoverer.services) { service in
-                    Button {
-                        if let host = service.host, let port = service.port {
-                            let cleanHost = host.hasSuffix(".") ? String(host.dropLast()) : host
-                            connection.connectKnown(host: cleanHost, port: port)
-                        }
-                    } label: {
-                        HStack {
-                            Text(service.name)
-                                .foregroundColor(.wdText)
-                            Spacer()
-                            Text(service.host.map { "\($0):\(service.port ?? 0)" } ?? "çözümleniyor…")
-                                .font(.caption)
-                                .foregroundColor(.wdMuted)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
-    }
-
-    private var manualCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Elle bağlan")
-                .font(.headline)
-                .foregroundColor(.wdText)
-            TextField("Sunucu adresi (192.168.1.10)", text: $host)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .wdField()
-            TextField("Port", text: $portText)
-                .keyboardType(.numberPad)
-                .wdField()
-            TextField("Token (opsiyonel)", text: $token)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .wdField()
-            TextField("Sertifika parmak izi (sha256:…)", text: $fingerprint)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .wdField()
-            Button {
-                connection.connect(
-                    host: host.trimmingCharacters(in: .whitespaces),
-                    port: Int(portText) ?? ProtocolConstants.defaultPort,
-                    token: token.isEmpty ? nil : token,
-                    fingerprint: fingerprint.isEmpty ? nil : fingerprint)
-            } label: {
-                Text("Bağlan")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.wdAccent)
-            .disabled(host.isEmpty || fingerprint.isEmpty)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
-    }
-}
-
-private extension View {
-    func wdField() -> some View {
-        self
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.wdSurface2))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.wdBorder, lineWidth: 1))
-            .foregroundColor(.wdText)
     }
 }

@@ -1,15 +1,156 @@
 import SwiftUI
 import UIKit
 
-/// FAZ 3 — İkincil Ekran sekmesi: PC ekranını canlı gösterir, dokunmayı tıklamaya çevirir.
+/// FAZ 3 — İkincil Ekran sekmesi: yansıtmayı başlatır; tüm yansıtma ayarları dişli (settings) düğmesinde.
+/// iOS Ayarlar tarzı gruplanmış form kullanır.
 struct ScreenView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @State private var showHelp = false
-    @State private var quality = "720p"
-    @State private var fps = 30
-    @State private var display = "secondary"
+    @State private var showSettings = false
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "display")
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundColor(.wdAccent)
+                            .frame(width: 76, height: 76)
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.wdAccent.opacity(0.12)))
+                        Text("İkincil Ekran")
+                            .font(.title3.bold())
+                            .foregroundColor(.wdText)
+                        Text("PC ekranını telefonunda gör; dokunarak tıklama yap, klavyeyle yaz.")
+                            .font(.footnote)
+                            .foregroundColor(.wdMuted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                Section {
+                    if connection.state != .paired {
+                        Text("Önce Dock sekmesinden bağlan.")
+                            .font(.footnote)
+                            .foregroundColor(.wdWarning)
+                    }
+                    if connection.screenActive {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(.wdSuccess)
+                            Text("Yansıtma açık: \(displayTitle(connection.screenDisplay)) · \(connection.screenQuality) · \(connection.screenFps) FPS")
+                                .font(.footnote)
+                                .foregroundColor(.wdSuccess)
+                        }
+                    }
+                    Toggle("Ekran Yansıtma", isOn: Binding(
+                        get: { connection.screenActive || connection.screenStarting },
+                        set: { isOn in
+                            if isOn {
+                                connection.startScreen()
+                            } else {
+                                connection.stopScreen()
+                            }
+                        }))
+                        .font(.body)
+                        .disabled(connection.state != .paired)
+                        .tint(.wdAccent)
+                    if let error = connection.screenError {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundColor(.wdWarning)
+                    }
+                } header: {
+                    Text("Yansıtma")
+                } footer: {
+                    Text("Hedef ekran, kalite, hız ve klavye ayarları sağ üstteki dişli düğmesindedir. Bu modül ön planda kalmalı. Uygulama arka plana düşerse akış durur (iOS kısıtı).")
+                }
+            }
+            .navigationTitle("Ekran")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    Button {
+                        showHelp = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .sheet(isPresented: $showHelp) {
+            HelpSheet(title: "Ekran", text: HelpTexts.screen)
+        }
+        .sheet(isPresented: $showSettings) {
+            screenSettings
+        }
+    }
+
+    private var screenSettings: some View {
+        NavigationView {
+            Form {
+                Section {
+                    Picker("Hedef ekran", selection: $connection.screenDisplay) {
+                        Text("Ana ekran").tag("primary")
+                        Text("İkincil ekran (sanal)").tag("secondary")
+                    }
+                } header: {
+                    Text("Hedef ekran")
+                } footer: {
+                    Text("İkincil ekran seçiliyse telefon PC'nin sanal ikinci monitörünü gösterir; pencereleri oraya sürükleyebilirsin. Yoksa hata verir.")
+                }
+                Section {
+                    Picker("Kalite", selection: $connection.screenQuality) {
+                        Text("720p").tag("720p")
+                        Text("1080p").tag("1080p")
+                    }
+                    Picker("Hız", selection: $connection.screenFps) {
+                        Text("30 FPS").tag(30)
+                        Text("60 FPS").tag(60)
+                    }
+                } header: {
+                    Text("Görüntü")
+                }
+                Section {
+                    Toggle("Dokununca klavye açılsın", isOn: $connection.autoKeyboard)
+                        .tint(.wdAccent)
+                } header: {
+                    Text("Klavye")
+                } footer: {
+                    Text("Açıkken yansıyan ekranda yazı yazılan bir yere (ör. mesaj kutusu, arama alanı) dokununca iPhone klavyesi kendiliğinden açılır. Boş bir yere dokununca açılmaz. Kapalıyken üstteki klavye düğmesini kullan.")
+                }
+            }
+            .navigationTitle("Yansıtma Ayarları")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Kapat") {
+                        showSettings = false
+                    }
+                    .foregroundColor(.wdAccent)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func displayTitle(_ value: String) -> String {
+        value == "primary" ? "Ana ekran" : "İkincil ekran"
+    }
+}
+
+/// Tam ekran yansıtma: PC ekranı, dokunma/klavye girişi ve 3,5 saniye sonra gizlenen cam (glass) ekran üstü düğmeler.
+struct MirrorView: View {
+    @EnvironmentObject private var connection: ConnectionManager
+    @State private var showHelp = false
     @State private var fullscreen = false
-    @State private var autoKeyboard = false
     @State private var keyboardOpen = false
     @State private var text = ""
     @State private var lastSent = ""
@@ -22,135 +163,6 @@ struct ScreenView: View {
 
     var body: some View {
         ZStack {
-            Color.wdBackground.ignoresSafeArea()
-            if connection.screenActive {
-                mirroring
-            } else {
-                idle
-            }
-        }
-        .sheet(isPresented: $showHelp) {
-            HelpSheet(title: "Ekran", text: HelpTexts.screen)
-        }
-        .onDisappear {
-            hideControlsWork?.cancel()
-            closeKeyboard()
-            if connection.screenActive {
-                connection.stopScreen()
-            }
-        }
-        .onChange(of: keyboardOpen) { open in
-            if open {
-                hideControlsWork?.cancel()
-                controlsVisible = true
-            } else {
-                revealControls()
-            }
-        }
-    }
-
-    // MARK: - Boşta: ayarlar ve anahtar
-
-    private var idle: some View {
-        VStack(spacing: 16) {
-            header
-            VStack(spacing: 12) {
-                Image(systemName: "display")
-                    .font(.system(size: 46))
-                    .foregroundColor(.wdFaint)
-                Text("İkincil Ekran")
-                    .font(.title3.bold())
-                    .foregroundColor(.wdText)
-                Text("PC ekranını telefonunda gör; dokunarak tıklama yap, klavyeyle yaz.")
-                    .font(.footnote)
-                    .foregroundColor(.wdMuted)
-                    .multilineTextAlignment(.center)
-                if connection.state != .paired {
-                    Text("Önce Dock sekmesinden bağlan.")
-                        .font(.caption)
-                        .foregroundColor(.wdWarning)
-                }
-                Picker("Hedef ekran", selection: $display) {
-                    Text("Ana ekran").tag("primary")
-                    Text("İkincil ekran (sanal)").tag("secondary")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
-                Text("İkincil ekran seçiliyse telefon PC'nin sanal ikinci monitörünü gösterir; pencereleri oraya sürükleyebilirsin. Yoksa hata verir.")
-                    .font(.caption2)
-                    .foregroundColor(.wdFaint)
-                    .multilineTextAlignment(.center)
-                Picker("Kalite", selection: $quality) {
-                    Text("720p").tag("720p")
-                    Text("1080p").tag("1080p")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
-                Picker("Hız", selection: $fps) {
-                    Text("30 FPS").tag(30)
-                    Text("60 FPS").tag(60)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
-                Toggle("Ekran Yansıtma", isOn: Binding(
-                    get: { connection.screenActive },
-                    set: { isOn in
-                        if isOn {
-                            connection.startScreen(quality: quality, fps: fps, display: display)
-                        } else {
-                            connection.stopScreen()
-                        }
-                    }))
-                    .disabled(connection.state != .paired)
-                    .tint(.wdAccent)
-                    .frame(maxWidth: 260)
-                Toggle("Dokununca klavye açılsın", isOn: $autoKeyboard)
-                    .disabled(connection.state != .paired)
-                    .tint(.wdAccent)
-                    .frame(maxWidth: 260)
-                Text("Açıkken yansıyan ekranda bir yere dokununca iPhone klavyesi açılır ve yazdıkların PC'ye gider. Kapalıyken üstteki klavye düğmesini kullan.")
-                    .font(.caption2)
-                    .foregroundColor(.wdFaint)
-                    .multilineTextAlignment(.center)
-                if let error = connection.screenError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundColor(.wdWarning)
-                        .multilineTextAlignment(.center)
-                }
-                Text("Bu modül ön planda kalmalı. Uygulama arka plana düşerse akış durur (iOS kısıtı).")
-                    .font(.caption2)
-                    .foregroundColor(.wdFaint)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .wdCard()
-            Spacer()
-        }
-        .padding(16)
-    }
-
-    private var header: some View {
-        HStack {
-            Text("Ekran")
-                .font(.title2.bold())
-                .foregroundColor(.wdText)
-            Spacer()
-            Button {
-                showHelp = true
-            } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.title3)
-                    .foregroundColor(.wdMuted)
-                    .frame(width: 44, height: 44)
-            }
-        }
-    }
-
-    // MARK: - Canlı yansıtma
-
-    private var mirroring: some View {
-        ZStack {
             Color.black.ignoresSafeArea()
             ScreenSurfaceView(
                 image: connection.screenImage,
@@ -158,9 +170,6 @@ struct ScreenView: View {
                 onClick: { x, y, isDouble in
                     revealControls()
                     connection.clickMouse(button: "left", double: isDouble, x: x, y: y)
-                    if autoKeyboard && !keyboardOpen && !isDouble {
-                        openKeyboard()
-                    }
                 },
                 onDrag: { action, x, y in
                     revealControls()
@@ -179,7 +188,9 @@ struct ScreenView: View {
                             connection.pressKey("win")
                         }
                         mirrorButton(system: "arrow.up.left.and.arrow.down.right") {
-                            fullscreen = true
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                fullscreen = true
+                            }
                         }
                         mirrorButton(system: keyboardOpen ? "keyboard.chevron.compact.down" : "keyboard") {
                             if keyboardOpen {
@@ -190,8 +201,11 @@ struct ScreenView: View {
                         }
                         Spacer()
                         Text("Yansıtılıyor")
-                            .font(.caption)
-                            .foregroundColor(.wdText)
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(.ultraThinMaterial))
                         Spacer()
                         mirrorButton(system: "questionmark") {
                             showHelp = true
@@ -202,7 +216,6 @@ struct ScreenView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.55))
                 } else {
                     HStack {
                         Spacer()
@@ -214,7 +227,9 @@ struct ScreenView: View {
                             }
                         }
                         mirrorButton(system: "arrow.down.right.and.arrow.up.left") {
-                            fullscreen = false
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                fullscreen = false
+                            }
                         }
                     }
                     .padding(12)
@@ -228,8 +243,29 @@ struct ScreenView: View {
             .allowsHitTesting(controlsVisible)
             .animation(.easeInOut(duration: 0.2), value: controlsVisible)
         }
+        .sheet(isPresented: $showHelp) {
+            HelpSheet(title: "Ekran", text: HelpTexts.screen)
+        }
         .onAppear {
             revealControls()
+        }
+        .onDisappear {
+            hideControlsWork?.cancel()
+            closeKeyboard()
+        }
+        .onChange(of: keyboardOpen) { open in
+            if open {
+                hideControlsWork?.cancel()
+                controlsVisible = true
+            } else {
+                revealControls()
+            }
+        }
+        .onChange(of: connection.textFocusTick) { _ in
+            // PC'de yazı alanına dokunuldu: ayar açıksa klavyeyi aç.
+            if connection.autoKeyboard && !keyboardOpen {
+                openKeyboard()
+            }
         }
     }
 
@@ -273,32 +309,32 @@ struct ScreenView: View {
                     .focused($textFocused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
-                    .foregroundColor(.wdText)
+                    .foregroundColor(.white)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.wdSurface2))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.wdBorder, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.14)))
                     .onSubmit { tapKey("enter") }
                     .onChange(of: text) { newValue in
                         handleTextChange(newValue)
                     }
                 Button("↵") { tapKey("enter") }
                     .font(.title3)
-                    .foregroundColor(.wdAccent)
+                    .foregroundColor(.white)
                     .frame(minWidth: 44, minHeight: 44)
                 Button {
                     closeKeyboard()
                 } label: {
                     Image(systemName: "keyboard.chevron.compact.down")
                         .font(.title3)
-                        .foregroundColor(.wdMuted)
+                        .foregroundColor(.white)
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
         }
-        .padding(.top, 6)
-        .background(Color.black.opacity(0.7))
+        .padding(.top, 8)
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.35))
     }
 
     private func screenKey(_ title: String, key: String) -> some View {
@@ -307,11 +343,10 @@ struct ScreenView: View {
         } label: {
             Text(title)
                 .font(.footnote.monospaced())
-                .foregroundColor(.wdText)
-                .frame(minWidth: 42, minHeight: 36)
+                .foregroundColor(.white)
+                .frame(minWidth: 42, minHeight: 38)
                 .padding(.horizontal, 6)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.16)))
         }
         .buttonStyle(.plain)
     }
@@ -322,17 +357,17 @@ struct ScreenView: View {
         } label: {
             Text(title)
                 .font(.footnote.monospaced().bold())
-                .foregroundColor(isOn.wrappedValue ? Color.white : Color.wdText)
-                .frame(minWidth: 46, minHeight: 36)
+                .foregroundColor(isOn.wrappedValue ? Color.white : Color.white.opacity(0.92))
+                .frame(minWidth: 46, minHeight: 38)
                 .padding(.horizontal, 6)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isOn.wrappedValue ? Color.wdAccent : Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(isOn.wrappedValue ? Color.wdAccent : Color.wdBorder, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isOn.wrappedValue ? Color.wdAccent : Color.white.opacity(0.16)))
         }
         .buttonStyle(.plain)
     }
 
     private func openKeyboard() {
         keyboardOpen = true
+        revealControls()
         DispatchQueue.main.async {
             textFocused = true
         }
@@ -428,11 +463,11 @@ struct ScreenView: View {
             action()
         }) {
             Image(systemName: system)
-                .font(.footnote.bold())
-                .foregroundColor(.wdText)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.wdSurface2.opacity(0.9)))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.white)
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(.ultraThinMaterial))
+                .background(Circle().fill(Color.black.opacity(0.3)))
         }
         .buttonStyle(.plain)
     }

@@ -1,67 +1,76 @@
 import SwiftUI
 import UIKit
 
-/// Dock sekmesi: üstte uygulama kısayolları, altta medya kartı (Bölüm 6.1).
+/// Dock sekmesi: iOS ana ekran gibi 1:1 kare simgeler, satırda 4 simge, ilk görünüm 2 satır (sığmayan alta geçer).
+/// Altta medya çubuğu otomatik aşağıdadır; tutamaca tek dokunma yukarı kaydırır ve çalan parça
+/// kontrolleri şeffaf (cam) olarak Dock'un üzerine gelir. Uygulamaya çift dokunma PC'de açar.
 struct DockView: View {
     @EnvironmentObject private var connection: ConnectionManager
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var showConnect: Bool
     @State private var showHelp = false
+    @State private var mediaExpanded = false
     @State private var isDragging = false
     @State private var seekPosition: Double = 0
     @State private var pendingSeek: Double?
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             Color.wdBackground.ignoresSafeArea()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 18) {
                     header
                     if connection.state != .paired {
                         offlineCard
-                    } else if verticalSizeClass == .compact {
-                        // Yatay telefonda iki sütun: solda kısayollar, sağda medya kartı (FAZ 8).
-                        HStack(alignment: .top, spacing: 16) {
-                            appGrid
-                            mediaCard
-                        }
                     } else {
                         appGrid
-                        mediaCard
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 92)
             }
+            mediaSheet
         }
         .sheet(isPresented: $showHelp) {
             HelpSheet(title: "Dock", text: HelpTexts.dock)
         }
+        .onAppear {
+            mediaExpanded = false
+        }
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center) {
                 Text("Dock")
-                    .font(.title2.bold())
+                    .font(.largeTitle.bold())
                     .foregroundColor(.wdText)
-                Text(connection.state == .paired ? "Bağlı: \(connection.host ?? "")" : "Bağlı değil")
-                    .font(.caption)
-                    .foregroundColor(connection.state == .paired ? .wdSuccess : .wdMuted)
+                Spacer()
+                Button {
+                    showHelp = true
+                } label: {
+                    Image(systemName: "questionmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .wdHeaderIcon()
+                }
+                .buttonStyle(.plain)
             }
-            Spacer()
-            Button {
-                showHelp = true
-            } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.title3)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(connection.state == .paired ? Color.wdSuccess : Color.wdMuted)
+                    .frame(width: 7, height: 7)
+                Text(connection.state == .paired ? "Bağlı: \(connection.host ?? "")" : "Bağlı değil")
+                    .font(.footnote)
                     .foregroundColor(.wdMuted)
-                    .frame(width: 44, height: 44)
             }
         }
     }
 
     private var offlineCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "wifi")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundColor(.wdAccent)
             Text("Telefonunu bilgisayarına bağla")
                 .font(.headline)
                 .foregroundColor(.wdText)
@@ -72,6 +81,7 @@ struct DockView: View {
                 showConnect = true
             } label: {
                 Label("Bağlan", systemImage: "wifi")
+                    .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
@@ -83,53 +93,70 @@ struct DockView: View {
 
     private var appGrid: some View {
         let apps = connection.dockApps
-        let columns = gridColumns(count: apps.count)
-        return VStack(alignment: .leading, spacing: 10) {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
+        return VStack(alignment: .leading, spacing: 12) {
             Text("Kısayollar")
-                .font(.headline)
-                .foregroundColor(.wdText)
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(.wdMuted)
+                .textCase(.uppercase)
             if apps.isEmpty {
-                Text("Windows'ta Dock ekranından uygulama ekleyince burada görünür.")
-                    .font(.footnote)
-                    .foregroundColor(.wdMuted)
+                VStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 30))
+                        .foregroundColor(.wdFaint)
+                    Text("Henüz kısayol yok")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.wdText)
+                    Text("Windows'ta Dock ekranından uygulama ekleyince burada görünür.")
+                        .font(.footnote)
+                        .foregroundColor(.wdMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .wdCard()
             } else {
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(apps) { app in
-                        Button {
-                            connection.launch(appId: app.id)
-                        } label: {
-                            VStack(spacing: 6) {
-                                appIcon(app)
-                                    .frame(height: apps.count <= 2 ? 58 : (apps.count <= 4 ? 44 : 34))
-                                Text(app.name)
-                                    .font(.caption2)
-                                    .foregroundColor(.wdMuted)
-                                    .lineLimit(1)
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                            .fill(Color.wdSurface1))
+                                    .overlay(appIcon(app).padding(12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                                    .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.wdSurface2))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.wdBorder, lineWidth: 1))
+                            Text(app.name)
+                                .font(.caption2)
+                                .foregroundColor(.wdText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
                         }
-                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            connection.launch(appId: app.id)
+                        }
                     }
                 }
             }
+            Text("Uygulamayı PC'de açmak için simgeye çift dokun.")
+                .font(.caption2)
+                .foregroundColor(.wdFaint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
-    }
-
-    private func gridColumns(count: Int) -> [GridItem] {
-        let countColumns = count <= 4 ? 2 : (count <= 6 ? 3 : 4)
-        return Array(repeating: GridItem(.flexible(), spacing: 10), count: countColumns)
     }
 
     @ViewBuilder
     private func appIcon(_ app: DockApp) -> some View {
         if app.resolvedIconType == "emoji" {
             Text(app.icon ?? "•")
-                .font(.system(size: app.resolvedIconType == "emoji" ? 34 : 26))
+                .font(.system(size: 28))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .foregroundColor(.wdText)
         } else if let data = app.iconDataValue, let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
@@ -140,19 +167,80 @@ struct DockView: View {
         }
     }
 
-    private var mediaCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Medya")
-                .font(.headline)
-                .foregroundColor(.wdText)
+    // MARK: - Medya çubuğu (alttan açılır, şeffaf cam)
+
+    private var mediaSheet: some View {
+        VStack(spacing: 0) {
+            if mediaExpanded {
+                mediaControls
+                    .padding(.horizontal, 18)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            }
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    mediaExpanded.toggle()
+                }
+            } label: {
+                VStack(spacing: 4) {
+                    Capsule()
+                        .fill(Color.wdMuted.opacity(0.75))
+                        .frame(width: 40, height: 5)
+                    if mediaExpanded {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.wdMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+                .padding(.bottom, mediaExpanded ? 6 : 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .background(
+            Group {
+                if mediaExpanded {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                        .shadow(color: Color.black.opacity(0.22), radius: 18, x: 0, y: 8)
+                } else {
+                    Color.clear
+                }
+            }
+        )
+        .padding(.horizontal, mediaExpanded ? 10 : 0)
+        .padding(.bottom, mediaExpanded ? 10 : 0)
+    }
+
+    private var mediaControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let media = connection.media {
-                Text(media.title?.isEmpty == false ? media.title ?? "" : "Bilinmeyen parça")
-                    .font(.subheadline)
-                    .foregroundColor(.wdText)
-                    .lineLimit(1)
-                Text(media.artist?.isEmpty == false ? media.artist ?? "" : "—")
-                    .font(.caption)
-                    .foregroundColor(.wdMuted)
+                HStack(alignment: .top, spacing: 12) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.wdAccent.opacity(0.18))
+                        .frame(width: 44, height: 44)
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.wdAccent))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(media.title?.isEmpty == false ? media.title ?? "" : "Bilinmeyen parça")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.wdText)
+                            .lineLimit(1)
+                        Text(media.artist?.isEmpty == false ? media.artist ?? "" : "—")
+                            .font(.caption)
+                            .foregroundColor(.wdMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
                 Slider(
                     value: Binding(
                         get: { displayedPosition(media) },
@@ -185,39 +273,49 @@ struct DockView: View {
                     Spacer()
                     Text(formatTime(media.duration))
                 }
-                .font(.caption2)
+                .font(.caption2.monospacedDigit())
                 .foregroundColor(.wdMuted)
-                HStack(spacing: 22) {
-                    mediaButton("backward.fill") { connection.mediaCommand("previous") }
-                    mediaButton(media.playing ? "pause.fill" : "play.fill") {
+                HStack(spacing: 28) {
+                    Spacer()
+                    mediaButton("backward.fill", size: 22) { connection.mediaCommand("previous") }
+                    mediaButton(media.playing ? "pause.fill" : "play.fill", size: 30) {
                         connection.mediaCommand(media.playing ? "pause" : "play")
                     }
-                    mediaButton("forward.fill") { connection.mediaCommand("next") }
+                    mediaButton("forward.fill", size: 22) { connection.mediaCommand("next") }
                     Spacer()
+                }
+                HStack(spacing: 10) {
                     Button {
                         connection.setVolume(media.muted == true ? 0.4 : 0.0)
                     } label: {
                         Image(systemName: media.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .foregroundColor(.wdMuted)
+                            .font(.footnote)
+                            .foregroundColor(.wdText)
+                            .frame(width: 32, height: 32)
                     }
+                    .buttonStyle(.plain)
+                    Slider(
+                        value: Binding(
+                            get: { media.volume ?? 0.5 },
+                            set: { connection.setVolume($0) }),
+                        in: 0...1)
+                    .tint(.wdAccent)
                 }
-                .frame(minHeight: 44)
-                Slider(
-                    value: Binding(
-                        get: { media.volume ?? 0.5 },
-                        set: { connection.setVolume($0) }),
-                    in: 0...1)
-                .tint(.wdAccent)
             } else {
-                Text("Şu an çalan bir şey yok.")
-                    .font(.footnote)
-                    .foregroundColor(.wdMuted)
-                Button("Yenile") { connection.requestMediaState() }
-                    .foregroundColor(.wdAccent)
+                HStack {
+                    Image(systemName: "music.note")
+                        .foregroundColor(.wdMuted)
+                    Text("Şu an çalan bir şey yok.")
+                        .font(.footnote)
+                        .foregroundColor(.wdMuted)
+                    Spacer()
+                    Button("Yenile") { connection.requestMediaState() }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(.wdAccent)
+                        .frame(minHeight: 36)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .wdCard()
         .onChange(of: connection.media?.position) { newValue in
             if let pending = pendingSeek, let newValue, abs(newValue - pending) < 2.0 {
                 pendingSeek = nil
@@ -235,40 +333,19 @@ struct DockView: View {
         return min(max(media.position, 0), max(media.duration, 0.001))
     }
 
-    private func mediaButton(_ systemName: String, action: @escaping () -> Void) -> some View {
+    private func mediaButton(_ systemName: String, size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.title3)
+                .font(.system(size: size, weight: .semibold))
                 .foregroundColor(.wdText)
-                .frame(width: 44, height: 44)
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private func formatTime(_ seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-}
-
-/// "?" açıklama sayfası.
-struct HelpSheet: View {
-    let title: String
-    let text: String
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(title)
-                    .font(.title3.bold())
-                    .foregroundColor(.wdText)
-                Text(text)
-                    .font(.body)
-                    .foregroundColor(.wdText)
-                    .lineSpacing(4)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(Color.wdSurface1.ignoresSafeArea())
     }
 }

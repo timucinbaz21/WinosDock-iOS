@@ -9,7 +9,6 @@ struct WinosDockApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(connection)
-                .preferredColorScheme(.dark)
         }
     }
 }

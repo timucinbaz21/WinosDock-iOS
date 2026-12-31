@@ -21,6 +21,12 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var host: String?
     @Published private(set) var pointerSensitivity: Double = 1.0
     @Published private(set) var screenActive = false
+    @Published private(set) var screenStarting = false
+    @Published private(set) var textFocusTick = 0
+    @Published var screenQuality = "720p"
+    @Published var screenFps = 30
+    @Published var screenDisplay = "secondary"
+    @Published var autoKeyboard = false
     @Published private(set) var screenImage: UIImage?
     @Published private(set) var screenWidthPixels = 0
     @Published private(set) var screenHeightPixels = 0
@@ -183,22 +189,29 @@ final class ConnectionManager: ObservableObject {
 
     // MARK: - Ekran yansıtma (FAZ 3)
 
-    func startScreen(quality: String = "720p", fps: Int = 30, display: String = "primary") {
+    func startScreen(quality: String? = nil, fps: Int? = nil, display: String? = nil) {
+        let useQuality = quality ?? screenQuality
+        let useFps = fps ?? screenFps
+        let useDisplay = display ?? screenDisplay
         screenError = nil
         pendingScreenStart = true
+        screenStarting = true
         send(type: MessageTypes.screenStart, payload: [
-            "quality": .string(quality),
-            "fps": .number(Double(fps)),
-            "display": .string(display),
+            "quality": .string(useQuality),
+            "fps": .number(Double(useFps)),
+            "display": .string(useDisplay),
         ])
     }
 
     func stopScreen() {
+        pendingScreenStart = false
+        screenStarting = false
         send(type: MessageTypes.screenStop)
     }
 
     private func resetScreen() {
         pendingScreenStart = false
+        screenStarting = false
         screenActive = false
         screenImage = nil
         screenWidthPixels = 0
@@ -443,9 +456,11 @@ final class ConnectionManager: ObservableObject {
             }
             screenError = nil
             pendingScreenStart = false
+            screenStarting = false
             screenActive = true
         case MessageTypes.screenStopped:
             pendingScreenStart = false
+            screenStarting = false
             screenActive = false
             screenImage = nil
         case MessageTypes.cameraStarted:
@@ -503,11 +518,16 @@ final class ConnectionManager: ObservableObject {
             pendingSpeakerStart = false
             speakerActive = false
             audio.stopOutput()
+        case MessageTypes.inputTextFocus:
+            if envelope.payload?.objectValue?["focused"]?.boolValue == true {
+                textFocusTick += 1
+            }
         case MessageTypes.error:
             if let payload: ErrorPayload = decodePayload(ErrorPayload.self, from: envelope.payload) {
                 lastError = "\(payload.code): \(payload.message)"
                 if payload.code == "E007" {
                     pendingScreenStart = false
+                    screenStarting = false
                     screenActive = false
                     screenImage = nil
                     screenError = payload.message
@@ -526,6 +546,7 @@ final class ConnectionManager: ObservableObject {
                 } else if payload.code == "E011" {
                     if pendingScreenStart {
                         pendingScreenStart = false
+                        screenStarting = false
                         screenActive = false
                         screenImage = nil
                         screenError = payload.message

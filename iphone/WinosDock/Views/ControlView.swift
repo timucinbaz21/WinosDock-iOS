@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 /// FAZ 4 — Uzaktan Kontrol sekmesi: dokunmatik alan fare olur, özel tuşlar ve canlı klavye metin gönderir.
+/// iOS tarzı: büyük başlık, yuvarlatılmış yüzeyler, klavye tuşu görünümlü özel tuşlar.
 struct ControlView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @State private var showHelp = false
@@ -16,7 +17,7 @@ struct ControlView: View {
     var body: some View {
         ZStack {
             Color.wdBackground.ignoresSafeArea()
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 header
                 touchArea
                 keysRow
@@ -25,7 +26,9 @@ struct ControlView: View {
                     textBar
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
         }
         .sheet(isPresented: $showHelp) {
             HelpSheet(title: "Kontrol", text: HelpTexts.control)
@@ -33,39 +36,40 @@ struct ControlView: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(alignment: .center) {
             Text("Kontrol")
-                .font(.title2.bold())
+                .font(.largeTitle.bold())
                 .foregroundColor(.wdText)
             Spacer()
             Text(String(format: "%.1fx", connection.pointerSensitivity))
-                .font(.caption)
-                .foregroundColor(.wdMuted)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundColor(.wdAccent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.wdAccent.opacity(0.12)))
             Button {
                 showHelp = true
             } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.title3)
-                    .foregroundColor(.wdMuted)
-                    .frame(width: 44, height: 44)
+                Image(systemName: "questionmark.circle.fill")
+                    .symbolRenderingMode(.hierarchical)
+                    .wdHeaderIcon()
             }
+            .buttonStyle(.plain)
         }
     }
 
     private var touchArea: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.wdSurface1)
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.wdBorder, lineWidth: 1)
             TouchpadView(
                 sensitivity: connection.pointerSensitivity,
                 onMove: { dx, dy in connection.moveMouse(dx: dx, dy: dy) },
                 onClick: { button, isDouble in connection.clickMouse(button: button, double: isDouble) },
                 onScroll: { delta in connection.scrollMouse(delta: delta) })
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Image(systemName: "cursorarrow.rays")
-                    .font(.system(size: 32))
+                    .font(.system(size: 30, weight: .medium))
                     .foregroundColor(.wdFaint)
                 Text("Sürükle: imleç · Tek dokun: sol tık\nÇift dokun: çift tık · İki parmak: kaydır")
                     .font(.caption2)
@@ -75,6 +79,7 @@ struct ControlView: View {
             .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: 3)
     }
 
     private var keysRow: some View {
@@ -92,8 +97,9 @@ struct ControlView: View {
                 keyButton("⌫", key: "backspace")
                 keyButton("↵", key: "enter")
             }
+            .padding(.vertical, 2)
         }
-        .frame(height: 40)
+        .frame(height: 42)
     }
 
     private var buttons: some View {
@@ -104,21 +110,25 @@ struct ControlView: View {
             controlButton("Sağ tık", system: "cursorarrow.click.2") {
                 connection.clickMouse(button: "right")
             }
-            controlButton(keyboardOpen ? "Klavyeyi Kapat" : "Klavye", system: "keyboard") {
+            controlButton(keyboardOpen ? "Klavyeyi Kapat" : "Klavye", system: "keyboard", active: keyboardOpen) {
                 keyboardOpen.toggle()
                 textFocused = keyboardOpen
             }
         }
     }
 
-    private func controlButton(_ title: String, system: String, action: @escaping () -> Void) -> some View {
+    private func controlButton(_ title: String, system: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: system)
-                .font(.subheadline)
-                .foregroundColor(.wdText)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .foregroundColor(active ? Color.white : Color.wdText)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(active ? Color.wdAccent : Color.wdSurface1))
+                .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
         }
         .buttonStyle(.plain)
     }
@@ -130,10 +140,12 @@ struct ControlView: View {
             Text(title)
                 .font(.footnote.monospaced())
                 .foregroundColor(.wdText)
-                .frame(minWidth: 42, minHeight: 36)
+                .frame(minWidth: 42, minHeight: 38)
                 .padding(.horizontal, 6)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.wdBorder, lineWidth: 1))
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.wdSurface1))
+                .shadow(color: Color.black.opacity(0.08), radius: 1, x: 0, y: 1)
         }
         .buttonStyle(.plain)
     }
@@ -145,10 +157,12 @@ struct ControlView: View {
             Text(title)
                 .font(.footnote.monospaced().bold())
                 .foregroundColor(isOn.wrappedValue ? Color.white : Color.wdText)
-                .frame(minWidth: 46, minHeight: 36)
+                .frame(minWidth: 46, minHeight: 38)
                 .padding(.horizontal, 6)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isOn.wrappedValue ? Color.wdAccent : Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(isOn.wrappedValue ? Color.wdAccent : Color.wdBorder, lineWidth: 1))
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(isOn.wrappedValue ? Color.wdAccent : Color.wdSurface1))
+                .shadow(color: Color.black.opacity(0.08), radius: 1, x: 0, y: 1)
         }
         .buttonStyle(.plain)
     }
@@ -160,9 +174,8 @@ struct ControlView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
                 .foregroundColor(.wdText)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.wdSurface2))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.wdBorder, lineWidth: 1))
+                .padding(11)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.wdSurface1))
                 .onSubmit { tapKey("enter") }
                 .onChange(of: text) { newValue in
                     handleTextChange(newValue)

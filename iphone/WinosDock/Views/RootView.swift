@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// 4 sekme: Dock, Ekran, Kontrol, Kamera (Bölüm 1.5). Yatay telefonda sekmeler solda dikey çubuk olur (FAZ 8).
+/// Yansıtma açıkken tam ekran yansıtma gösterilir ve sekmeler gizlenir.
 struct RootView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -15,15 +16,30 @@ struct RootView: View {
                 portraitTabs
             }
         }
-        .accentColor(.wdAccent)
+        .tint(.wdAccent)
         .sheet(isPresented: $showConnect) {
             ConnectView()
+        }
+        .fullScreenCover(isPresented: screenMirrorBinding) {
+            MirrorView()
+                .environmentObject(connection)
         }
         .onAppear {
             if connection.state != .paired {
                 showConnect = true
             }
         }
+    }
+
+    /// Yansıtma açıkken tam ekran yansıtma gösterilir; alttaki Dock, Ekran, Kontrol, Kamera sekmeleri gizlenir.
+    private var screenMirrorBinding: Binding<Bool> {
+        Binding(
+            get: { connection.screenActive },
+            set: { isOn in
+                if !isOn && connection.screenActive {
+                    connection.stopScreen()
+                }
+            })
     }
 
     private var portraitTabs: some View {
@@ -45,20 +61,20 @@ struct RootView: View {
 
     private var landscapeLayout: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 6) {
-                tabButton(0, title: "Dock", icon: "square.grid.2x2")
-                tabButton(1, title: "Ekran", icon: "display")
-                tabButton(2, title: "Kontrol", icon: "cursorarrow.rays")
-                tabButton(3, title: "Kamera", icon: "camera")
+            VStack(spacing: 4) {
+                tabButton(0, title: "Dock")
+                tabButton(1, title: "Ekran")
+                tabButton(2, title: "Kontrol")
+                tabButton(3, title: "Kamera")
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 4)
-            .frame(width: 78)
-            .background(Color.wdSurface1.ignoresSafeArea())
+            .padding(.horizontal, 8)
+            .frame(width: 82)
+            .background(.ultraThinMaterial)
             Rectangle()
-                .fill(Color.wdBorder)
-                .frame(width: 1)
+                .fill(Color.wdBorder.opacity(0.6))
+                .frame(width: 0.5)
                 .ignoresSafeArea()
             tabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,21 +96,23 @@ struct RootView: View {
         }
     }
 
-    private func tabButton(_ index: Int, title: String, icon: String) -> some View {
+    private func tabButton(_ index: Int, title: String) -> some View {
         Button {
             selection = index
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: tabIcon(index))
-                    .font(.footnote)
+                    .font(.system(size: 17, weight: .medium))
                 Text(title)
-                    .font(.caption2)
+                    .font(.caption2.weight(.medium))
                     .lineLimit(1)
             }
             .foregroundColor(selection == index ? .wdAccent : .wdMuted)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selection == index ? Color.wdSurface2 : Color.clear))
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selection == index ? Color.wdAccent.opacity(0.14) : Color.clear))
         }
         .buttonStyle(.plain)
     }
