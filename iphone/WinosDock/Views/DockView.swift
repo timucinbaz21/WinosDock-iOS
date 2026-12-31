@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Dock sekmesi: iOS ana ekran gibi 1:1 kare simgeler, satırda 4 simge, ilk görünüm 2 satır (sığmayan alta geçer).
+/// Dock sekmesi: iOS ana ekran gibi 1:1 kare simgeler. Simgeler ekrana otomatik sığar; uygulama
+/// sayısı artınca simgeler küçülür ve sütun sayısı artar, böylece tüm simgeler tek ekranda görünür.
 /// Altta medya çubuğu otomatik aşağıdadır; tutamaca tek dokunma yukarı kaydırır ve çalan parça
 /// kontrolleri şeffaf (cam) olarak Dock'un üzerine gelir. Uygulamaya çift dokunma PC'de açar.
 struct DockView: View {
@@ -14,22 +15,26 @@ struct DockView: View {
     @State private var pendingSeek: Double?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.wdBackground.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    if connection.state != .paired {
-                        offlineCard
-                    } else {
-                        appGrid
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Color.wdBackground.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        header
+                        if connection.state != .paired {
+                            offlineCard
+                        } else {
+                            appGrid(
+                                availableWidth: max(200, geo.size.width - 40),
+                                availableHeight: max(200, geo.size.height - 236))
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 92)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 92)
+                mediaSheet
             }
-            mediaSheet
         }
         .sheet(isPresented: $showHelp) {
             HelpSheet(title: "Dock", text: HelpTexts.dock)
@@ -91,9 +96,40 @@ struct DockView: View {
         .wdCard()
     }
 
-    private var appGrid: some View {
+    private struct DockGridMetrics {
+        let columns: Int
+        let iconSize: CGFloat
+        let columnSpacing: CGFloat
+        let rowSpacing: CGFloat
+    }
+
+    /// Uygulama sayısına ve ekran boyutuna göre simgelerin hepsi ekrana sığacak düzeni seçer.
+    private func dockGridMetrics(count: Int, width: CGFloat, height: CGFloat) -> DockGridMetrics {
+        let rowSpacing: CGFloat = 14
+        let labelHeight: CGFloat = 26
+        var best = DockGridMetrics(columns: 4, iconSize: 0, columnSpacing: 16, rowSpacing: rowSpacing)
+        guard count > 0 else { return best }
+        for columns in 4...10 {
+            let columnSpacing: CGFloat = columns <= 6 ? 16 : 10
+            let rows = Int(ceil(Double(count) / Double(columns)))
+            let widthSize = (width - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns)
+            let heightSize = (height - CGFloat(rows - 1) * rowSpacing) / CGFloat(rows) - labelHeight
+            let size = max(0, min(widthSize, heightSize))
+            if size > best.iconSize {
+                best = DockGridMetrics(columns: columns, iconSize: size, columnSpacing: columnSpacing, rowSpacing: rowSpacing)
+            }
+            // Az sütunla (büyük simgeyle) rahat sığıyorsa onu seç; sığmıyorsa sütun artır.
+            if size >= 64 {
+                break
+            }
+        }
+        return best
+    }
+
+    private func appGrid(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
         let apps = connection.dockApps
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
+        let metrics = dockGridMetrics(count: apps.count, width: availableWidth, height: availableHeight)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: metrics.columnSpacing), count: metrics.columns)
         return VStack(alignment: .leading, spacing: 12) {
             Text("Kısayollar")
                 .font(.footnote.weight(.semibold))
@@ -116,29 +152,9 @@ struct DockView: View {
                 .padding(.vertical, 20)
                 .wdCard()
             } else {
-                LazyVGrid(columns: columns, spacing: 18) {
+                LazyVGrid(columns: columns, spacing: metrics.rowSpacing) {
                     ForEach(apps) { app in
-                        VStack(spacing: 6) {
-                            ZStack {
-                                Color.clear
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                            .fill(Color.wdSurface1))
-                                    .overlay(appIcon(app).padding(12))
-                                    .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-                                    .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
-                            }
-                            Text(app.name)
-                                .font(.caption2)
-                                .foregroundColor(.wdText)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.65)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            connection.launch(appId: app.id)
-                        }
+                        appTile(app, iconSize: max(18, metrics.iconSize))
                     }
                 }
             }
@@ -149,11 +165,36 @@ struct DockView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func appTile(_ app: DockApp, iconSize: CGFloat) -> some View {
+        let radius = max(9, iconSize * 0.22)
+        return VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.wdSurface1)
+                appIcon(app, fontSize: iconSize * 0.42)
+                    .padding(iconSize * 0.14)
+            }
+            .frame(width: iconSize, height: iconSize)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .shadow(color: Color.black.opacity(0.12), radius: 4, x: 0, y: 2)
+            Text(app.name)
+                .font(.caption2)
+                .foregroundColor(.wdText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            connection.launch(appId: app.id)
+        }
+    }
+
     @ViewBuilder
-    private func appIcon(_ app: DockApp) -> some View {
+    private func appIcon(_ app: DockApp, fontSize: CGFloat) -> some View {
         if app.resolvedIconType == "emoji" {
             Text(app.icon ?? "•")
-                .font(.system(size: 28))
+                .font(.system(size: fontSize))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .foregroundColor(.wdText)

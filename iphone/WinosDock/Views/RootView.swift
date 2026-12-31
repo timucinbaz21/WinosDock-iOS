@@ -1,23 +1,35 @@
 import SwiftUI
 
 /// 4 sekme: Dock, Ekran, Kontrol, Kamera (Bölüm 1.5). Yatay telefonda sekmeler solda dikey çubuk olur (FAZ 8).
-/// Yansıtma açıkken tam ekran yansıtma gösterilir ve sekmeler gizlenir.
+/// Yansıtma açıkken tam ekran yansıtma gösterilir ve sekmeler gizlenir. Açılışta logo 3-5 saniye görünüp kalkar.
+/// Sekme düğmeleri (Dock, Ekran, Kontrol, Kamera) 3,5 saniye dokunulmazsa gizlenir; ekrana dokununca geri gelir.
 struct RootView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showConnect = false
     @State private var selection = 0
+    @State private var showSplash = true
+    @State private var tabsVisible = false
+    @State private var hideTabsWork: DispatchWorkItem?
 
     var body: some View {
-        Group {
-            if verticalSizeClass == .compact {
-                landscapeLayout
-            } else {
-                portraitTabs
+        ZStack {
+            Group {
+                if verticalSizeClass == .compact {
+                    landscapeLayout
+                } else {
+                    portraitTabs
+                }
+            }
+            .simultaneousGesture(TapGesture().onEnded { revealTabs() })
+            if showSplash {
+                splashView
+                    .transition(.opacity)
+                    .zIndex(10)
             }
         }
         .tint(.wdAccent)
-        .sheet(isPresented: $showConnect) {
+        .sheet(isPresented: $showConnect, onDismiss: { revealTabs() }) {
             ConnectView()
         }
         .fullScreenCover(isPresented: screenMirrorBinding) {
@@ -28,10 +40,21 @@ struct RootView: View {
             if connection.state != .paired {
                 showConnect = true
             }
+            // Açılış logosu 3,5 saniye görünür, sonra yumuşakça kalkar.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.1) {
+                withAnimation(.easeOut(duration: 0.4)) {
+                    showSplash = false
+                }
+                revealTabs()
+            }
+        }
+        .onDisappear {
+            hideTabsWork?.cancel()
         }
         .onChange(of: selection) { newValue in
             // Sekme değişince o sekmeye ait medya kapanır. Yön değişimi (dönme) sekmeyi değiştirmez,
             // bu yüzden kamera/mikrofon/hoparlör dönünce kapanmaz.
+            revealTabs()
             if newValue != 3 {
                 connection.stopCamera()
                 connection.stopMic()
@@ -42,9 +65,45 @@ struct RootView: View {
         }
     }
 
+    /// Sekme düğmelerini gösterir ve 3,5 saniye dokunma olmazsa gizler.
+    private func revealTabs() {
+        guard !showSplash else { return }
+        hideTabsWork?.cancel()
+        if !tabsVisible {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                tabsVisible = true
+            }
+        }
+        let work = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                tabsVisible = false
+            }
+        }
+        hideTabsWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
+    }
+
+    /// Açılışta 3-5 saniye görünüp kalkan logo ekranı.
+    private var splashView: some View {
+        ZStack {
+            Color.wdBackground.ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image("Logo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 120, height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 6)
+                Text("WinosDock")
+                    .font(.title2.bold())
+                    .foregroundColor(.wdText)
+            }
+        }
+    }
+
     /// Yansıtma açıkken tam ekran yansıtma gösterilir; alttaki Dock, Ekran, Kontrol, Kamera sekmeleri gizlenir.
-/// Kamera ve mikrofon yalnızca Kamera sekmesinden çıkınca, hoparlör Ekran sekmesinden çıkınca kapanır;
-/// telefon dönünce açık kalır.
+    /// Kamera ve mikrofon yalnızca Kamera sekmesinden çıkınca, hoparlör Ekran sekmesinden çıkınca kapanır;
+    /// telefon dönünce açık kalır.
     private var screenMirrorBinding: Binding<Bool> {
         Binding(
             get: { connection.screenActive },
@@ -55,40 +114,61 @@ struct RootView: View {
             })
     }
 
+    /// Portrede içerik üstte, cam sekme çubuğu altta. Çubuk otomatik gizlenir.
     private var portraitTabs: some View {
-        TabView(selection: $selection) {
-            DockView(showConnect: $showConnect)
-                .tabItem { Label("Dock", systemImage: tabIcon(0)) }
-                .tag(0)
-            ScreenView()
-                .tabItem { Label("Ekran", systemImage: tabIcon(1)) }
-                .tag(1)
-            ControlView()
-                .tabItem { Label("Kontrol", systemImage: tabIcon(2)) }
-                .tag(2)
-            CameraView()
-                .tabItem { Label("Kamera", systemImage: tabIcon(3)) }
-                .tag(3)
+        VStack(spacing: 0) {
+            tabContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if tabsVisible {
+                bottomTabBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .background(Color.wdBackground.ignoresSafeArea())
+    }
+
+    private var bottomTabBar: some View {
+        HStack(spacing: 0) {
+            tabButton(0, title: "Dock")
+            tabButton(1, title: "Ekran")
+            tabButton(2, title: "Kontrol")
+            tabButton(3, title: "Kamera")
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+        .background(
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea(edges: .bottom)
+        )
+        .overlay(
+            Rectangle()
+                .fill(Color.wdBorder.opacity(0.5))
+                .frame(height: 0.5),
+            alignment: .top)
     }
 
     private var landscapeLayout: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 4) {
-                tabButton(0, title: "Dock")
-                tabButton(1, title: "Ekran")
-                tabButton(2, title: "Kontrol")
-                tabButton(3, title: "Kamera")
-                Spacer(minLength: 0)
+            if tabsVisible {
+                VStack(spacing: 4) {
+                    tabButton(0, title: "Dock")
+                    tabButton(1, title: "Ekran")
+                    tabButton(2, title: "Kontrol")
+                    tabButton(3, title: "Kamera")
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 8)
+                .frame(width: 82)
+                .background(.ultraThinMaterial)
+                .transition(.move(edge: .leading).combined(with: .opacity))
+                Rectangle()
+                    .fill(Color.wdBorder.opacity(0.6))
+                    .frame(width: 0.5)
+                    .ignoresSafeArea()
             }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 8)
-            .frame(width: 82)
-            .background(.ultraThinMaterial)
-            Rectangle()
-                .fill(Color.wdBorder.opacity(0.6))
-                .frame(width: 0.5)
-                .ignoresSafeArea()
             tabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -112,6 +192,7 @@ struct RootView: View {
     private func tabButton(_ index: Int, title: String) -> some View {
         Button {
             selection = index
+            revealTabs()
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: tabIcon(index))
