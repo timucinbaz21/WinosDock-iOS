@@ -14,7 +14,7 @@ final class CameraPublisher: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
     private var configured = false
     private var lastSent: CFAbsoluteTime = 0
     private let minInterval: CFTimeInterval = 1.0 / 15.0
-    private let jpegQuality: CGFloat = 0.6
+    private let jpegQuality: CGFloat = 0.85
 
     private(set) var position: AVCaptureDevice.Position = .back
 
