@@ -119,6 +119,45 @@ struct ScreenView: View {
                     Text("Görüntü")
                 }
                 Section {
+                    Toggle("Telefonu hoparlör yap", isOn: Binding(
+                        get: { connection.speakerActive },
+                        set: { isOn in
+                            if isOn {
+                                connection.startSpeaker()
+                            } else {
+                                connection.stopSpeaker()
+                            }
+                        }))
+                        .font(.body)
+                        .disabled(connection.state != .paired)
+                        .tint(.wdAccent)
+                    if connection.speakerActive {
+                        HStack(spacing: 10) {
+                            Image(systemName: connection.speakerVolume < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .foregroundColor(.wdMuted)
+                            Slider(
+                                value: Binding(
+                                    get: { connection.speakerVolume },
+                                    set: { connection.setSpeakerVolume($0) }),
+                                in: 0...1)
+                                .tint(.wdAccent)
+                            Text("%\(Int(connection.speakerVolume * 100))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(.wdMuted)
+                                .frame(minWidth: 36, alignment: .trailing)
+                        }
+                    }
+                    if let error = connection.speakerError {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundColor(.wdWarning)
+                    }
+                } header: {
+                    Text("Hoparlör (ikinci ekran)")
+                } footer: {
+                    Text("Açıkken PC'nin sesi telefonun hoparlöründen gelir; Windows hoparlörü etkilenmez. Yansıtma ekranındaki hoparlör düğmesi de aynı işi yapar.")
+                }
+                Section {
                     Toggle("Dokununca klavye açılsın", isOn: $connection.autoKeyboard)
                         .tint(.wdAccent)
                 } header: {
@@ -210,6 +249,15 @@ struct MirrorView: View {
                         mirrorButton(system: "questionmark") {
                             showHelp = true
                         }
+                        mirrorButton(
+                            system: connection.speakerActive ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            active: connection.speakerActive) {
+                            if connection.speakerActive {
+                                connection.stopSpeaker()
+                            } else {
+                                connection.startSpeaker()
+                            }
+                        }
                         mirrorButton(system: "stop.fill") {
                             connection.stopScreen()
                         }
@@ -219,6 +267,15 @@ struct MirrorView: View {
                 } else {
                     HStack {
                         Spacer()
+                        mirrorButton(
+                            system: connection.speakerActive ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            active: connection.speakerActive) {
+                            if connection.speakerActive {
+                                connection.stopSpeaker()
+                            } else {
+                                connection.startSpeaker()
+                            }
+                        }
                         mirrorButton(system: keyboardOpen ? "keyboard.chevron.compact.down" : "keyboard") {
                             if keyboardOpen {
                                 closeKeyboard()
@@ -233,6 +290,9 @@ struct MirrorView: View {
                         }
                     }
                     .padding(12)
+                }
+                if connection.speakerActive {
+                    speakerBar
                 }
                 Spacer()
                 if keyboardOpen {
@@ -457,7 +517,31 @@ struct MirrorView: View {
         lastSent = newValue
     }
 
-    private func mirrorButton(system: String, action: @escaping () -> Void) -> some View {
+    /// Yansıtma ekranı hoparlör ses seviyesi (ikinci ekran hoparlörü).
+    private var speakerBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: connection.speakerVolume < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .foregroundColor(.white)
+            Slider(
+                value: Binding(
+                    get: { connection.speakerVolume },
+                    set: { connection.setSpeakerVolume($0) }),
+                in: 0...1)
+                .tint(.white)
+            Text("%\(Int(connection.speakerVolume * 100))")
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.white)
+                .frame(minWidth: 36, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .background(Capsule().fill(Color.black.opacity(0.35)))
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    private func mirrorButton(system: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: {
             revealControls()
             action()
@@ -467,7 +551,7 @@ struct MirrorView: View {
                 .foregroundColor(.white)
                 .frame(width: 42, height: 42)
                 .background(Circle().fill(.ultraThinMaterial))
-                .background(Circle().fill(Color.black.opacity(0.3)))
+                .background(Circle().fill(active ? Color.red.opacity(0.85) : Color.black.opacity(0.3)))
         }
         .buttonStyle(.plain)
     }

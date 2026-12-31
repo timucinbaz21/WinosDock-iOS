@@ -1,8 +1,9 @@
 import SwiftUI
 import AVFoundation
 
-/// FAZ 5 — Kamera sekmesi: telefonu PC'nin kamerası, mikrofonu ve hoparlörü yapar.
-/// Kamera alanı tam ekrandır; Kamerayı Aç / Mikrofonu Aç gibi düğmeler iOS Kamera gibi kameranın üstünde durur.
+/// FAZ 5 — Kamera sekmesi: telefonu PC'nin kamerası ve mikrofonu yapar.
+/// Kamera alanı tam ekrandır; düğmeler yalnızca simgedir ve kameranın üstünde durur.
+/// Hoparlör (ikinci ekran hoparlörü) Ekran sekmesindedir.
 struct CameraView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @State private var showHelp = false
@@ -31,11 +32,6 @@ struct CameraView: View {
         }
         .sheet(isPresented: $showHelp) {
             HelpSheet(title: "Kamera", text: HelpTexts.camera)
-        }
-        .onDisappear {
-            connection.stopCamera()
-            connection.stopMic()
-            connection.stopSpeaker()
         }
     }
 
@@ -73,7 +69,7 @@ struct CameraView: View {
     }
 
     private var bottomControls: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             if connection.state != .paired {
                 Text("Önce Dock sekmesinden bağlan.")
                     .font(.caption)
@@ -88,34 +84,11 @@ struct CameraView: View {
             if let error = connection.micError {
                 errorText(error)
             }
-            if let error = connection.speakerError {
-                errorText(error)
-            }
-            if connection.speakerActive {
-                HStack(spacing: 10) {
-                    Image(systemName: connection.speakerVolume < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .foregroundColor(.white)
-                    Slider(
-                        value: Binding(
-                            get: { connection.speakerVolume },
-                            set: { connection.setSpeakerVolume($0) }),
-                        in: 0...1)
-                        .tint(.white)
-                    Text("%\(Int(connection.speakerVolume * 100))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundColor(.white)
-                        .frame(minWidth: 36, alignment: .trailing)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(.ultraThinMaterial))
-                .background(Capsule().fill(Color.black.opacity(0.35)))
-            }
-            HStack(spacing: 10) {
-                glassButton(
-                    title: connection.cameraActive ? "Kamerayı Kapat" : "Kamerayı Aç",
+            HStack(spacing: 22) {
+                iconToggle(
                     system: connection.cameraActive ? "video.slash.fill" : "video.fill",
                     active: connection.cameraActive,
+                    label: connection.cameraActive ? "Kamerayı kapat" : "Kamerayı aç",
                     enabled: connection.state == .paired)
                 {
                     if connection.cameraActive {
@@ -124,10 +97,10 @@ struct CameraView: View {
                         connection.startCamera()
                     }
                 }
-                glassButton(
-                    title: connection.micActive ? "Mikrofonu Kapat" : "Mikrofonu Aç",
+                iconToggle(
                     system: connection.micActive ? "mic.slash.fill" : "mic.fill",
                     active: connection.micActive,
+                    label: connection.micActive ? "Mikrofonu kapat" : "Mikrofonu aç",
                     enabled: connection.state == .paired)
                 {
                     if connection.micActive {
@@ -137,11 +110,11 @@ struct CameraView: View {
                     }
                 }
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Spacer()
                 roundButton(system: "arrow.triangle.2.circlepath.camera", enabled: connection.cameraActive && connection.state == .paired) {
                     connection.switchCamera()
                 }
-                Spacer()
                 Text(connection.cameraPosition == "front" ? "Ön kamera" : "Arka kamera")
                     .font(.caption2.weight(.medium))
                     .foregroundColor(.white)
@@ -150,17 +123,6 @@ struct CameraView: View {
                     .background(Capsule().fill(.ultraThinMaterial))
                     .background(Capsule().fill(Color.black.opacity(0.35)))
                 Spacer()
-                roundButton(
-                    system: connection.speakerActive ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    active: connection.speakerActive,
-                    enabled: connection.state == .paired)
-                {
-                    if connection.speakerActive {
-                        connection.stopSpeaker()
-                    } else {
-                        connection.startSpeaker()
-                    }
-                }
             }
         }
         .padding(.horizontal, 16)
@@ -186,23 +148,20 @@ struct CameraView: View {
             .background(Capsule().fill(Color.red.opacity(0.9)))
     }
 
-    private func glassButton(title: String, system: String, active: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+    /// Yalnızca simgeli büyük cam düğme (kamera / mikrofon aç-kapat).
+    private func iconToggle(system: String, active: Bool, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: system)
-                Text(title)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(Capsule().fill(.ultraThinMaterial))
-            .background(Capsule().fill(active ? Color.red.opacity(0.85) : Color.black.opacity(0.35)))
+            Image(systemName: system)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 62, height: 62)
+                .background(Circle().fill(.ultraThinMaterial))
+                .background(Circle().fill(active ? Color.red.opacity(0.85) : Color.black.opacity(0.35)))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
+        .accessibilityLabel(label)
     }
 
     private func roundButton(system: String, active: Bool = false, enabled: Bool, action: @escaping () -> Void) -> some View {

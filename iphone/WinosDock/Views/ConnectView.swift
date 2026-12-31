@@ -15,6 +15,20 @@ struct ConnectView: View {
         NavigationView {
             Form {
                 Section {
+                    VStack(spacing: 8) {
+                        Image("Logo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 88, height: 88)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        Text("WinosDock")
+                            .font(.title3.bold())
+                            .foregroundColor(.wdText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                }
+                Section {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(statusText)
                             .font(.headline)

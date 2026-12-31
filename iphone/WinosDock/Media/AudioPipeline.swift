@@ -120,6 +120,8 @@ final class AudioPipeline {
                 try session.setCategory(.playback, mode: .default, options: [])
             }
             try session.setPreferredSampleRate(sampleRate)
+            // Gecikmeyi en aza indir: küçük G/Ç tamponu (yaklaşık 5 ms).
+            try? session.setPreferredIOBufferDuration(0.005)
             try session.setActive(true)
             if hasOutput {
                 if !playerAttached {
@@ -137,7 +139,7 @@ final class AudioPipeline {
                 let format = input.outputFormat(forBus: 0)
                 resampler = LinearResampler(sourceRate: format.sampleRate, targetRate: sampleRate)
                 input.removeTap(onBus: 0)
-                input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                input.installTap(onBus: 0, bufferSize: 512, format: format) { [weak self] buffer, _ in
                     self?.handleInput(buffer)
                 }
                 tapInstalled = true

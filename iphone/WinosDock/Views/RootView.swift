@@ -29,9 +29,22 @@ struct RootView: View {
                 showConnect = true
             }
         }
+        .onChange(of: selection) { newValue in
+            // Sekme değişince o sekmeye ait medya kapanır. Yön değişimi (dönme) sekmeyi değiştirmez,
+            // bu yüzden kamera/mikrofon/hoparlör dönünce kapanmaz.
+            if newValue != 3 {
+                connection.stopCamera()
+                connection.stopMic()
+            }
+            if newValue != 1 {
+                connection.stopSpeaker()
+            }
+        }
     }
 
     /// Yansıtma açıkken tam ekran yansıtma gösterilir; alttaki Dock, Ekran, Kontrol, Kamera sekmeleri gizlenir.
+/// Kamera ve mikrofon yalnızca Kamera sekmesinden çıkınca, hoparlör Ekran sekmesinden çıkınca kapanır;
+/// telefon dönünce açık kalır.
     private var screenMirrorBinding: Binding<Bool> {
         Binding(
             get: { connection.screenActive },
