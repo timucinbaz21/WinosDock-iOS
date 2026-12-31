@@ -25,6 +25,47 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var screenWidthPixels = 0
     @Published private(set) var screenHeightPixels = 0
     @Published private(set) var screenError: String?
+    @Published private(set) var cameraActive = false
+    @Published private(set) var cameraError: String?
+    @Published private(set) var cameraPosition = "back"
+    @Published private(set) var micActive = false
+    @Published private(set) var micError: String?
+    @Published private(set) var speakerActive = false
+    @Published private(set) var speakerError: String?
+    @Published private(set) var speakerVolume: Double = 0.8
+
+    /// Kamera yakalayıcı (FAZ 5): önizleme ve JPEG kare üretimi.
+    let camera = CameraPublisher()
+    /// Mikrofon/hoparlör ses hattı (FAZ 5).
+    let audio = AudioPipeline()
+
+    private var pendingScreenStart = false
+    private var pendingCameraStart = false
+    private var pendingMicStart = false
+    private var pendingSpeakerStart = false
+
+    init() {
+        camera.onFrame = { [weak self] jpeg, width, height in
+            DispatchQueue.main.async {
+                self?.sendCameraFrame(jpeg: jpeg, width: width, height: height)
+            }
+        }
+        camera.onError = { [weak self] message in
+            DispatchQueue.main.async {
+                self?.cameraError = message
+            }
+        }
+        audio.onMicPcm = { [weak self] pcm in
+            DispatchQueue.main.async {
+                self?.sendMicPcm(pcm)
+            }
+        }
+        audio.onError = { [weak self] message in
+            DispatchQueue.main.async {
+                self?.lastError = message
+            }
+        }
+    }
 
     private var port: Int = ProtocolConstants.defaultPort
     private var fingerprint: String?
@@ -87,6 +128,7 @@ final class ConnectionManager: ObservableObject {
         dockApps = []
         media = nil
         resetScreen()
+        resetMediaState()
     }
 
     // MARK: - Komutlar
@@ -143,6 +185,7 @@ final class ConnectionManager: ObservableObject {
 
     func startScreen(quality: String = "720p", fps: Int = 30, display: String = "primary") {
         screenError = nil
+        pendingScreenStart = true
         send(type: MessageTypes.screenStart, payload: [
             "quality": .string(quality),
             "fps": .number(Double(fps)),
@@ -155,11 +198,126 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func resetScreen() {
+        pendingScreenStart = false
         screenActive = false
         screenImage = nil
         screenWidthPixels = 0
         screenHeightPixels = 0
         screenError = nil
+    }
+
+    // MARK: - Kamera / Mikrofon / Hoparlör (FAZ 5)
+
+    func startCamera() {
+        guard state == .paired, !cameraActive else { return }
+        cameraError = nil
+        pendingCameraStart = true
+        send(type: MessageTypes.cameraStart)
+    }
+
+    func stopCamera() {
+        let wasActive = cameraActive || pendingCameraStart
+        pendingCameraStart = false
+        cameraError = nil
+        cameraActive = false
+        camera.stop()
+        if wasActive && state == .paired {
+            send(type: MessageTypes.cameraStop)
+        }
+    }
+
+    func switchCamera() {
+        guard cameraActive else { return }
+        let position = camera.switchCamera()
+        cameraPosition = position
+        if state == .paired {
+            send(type: MessageTypes.cameraSwitch, payload: ["position": .string(position)])
+        }
+    }
+
+    func startMic() {
+        guard state == .paired, !micActive else { return }
+        micError = nil
+        pendingMicStart = true
+        send(type: MessageTypes.micStart)
+    }
+
+    func stopMic() {
+        let wasActive = micActive || pendingMicStart
+        pendingMicStart = false
+        micError = nil
+        micActive = false
+        audio.stopInput()
+        if wasActive && state == .paired {
+            send(type: MessageTypes.micStop)
+        }
+    }
+
+    func startSpeaker() {
+        guard state == .paired, !speakerActive else { return }
+        speakerError = nil
+        pendingSpeakerStart = true
+        send(type: MessageTypes.speakerStart)
+    }
+
+    func stopSpeaker() {
+        let wasActive = speakerActive || pendingSpeakerStart
+        pendingSpeakerStart = false
+        speakerError = nil
+        speakerActive = false
+        audio.stopOutput()
+        if wasActive && state == .paired {
+            send(type: MessageTypes.speakerStop)
+        }
+    }
+
+    func setSpeakerVolume(_ value: Double) {
+        let clamped = min(1, max(0, value))
+        speakerVolume = clamped
+        if speakerActive && state == .paired {
+            send(type: MessageTypes.speakerVolume, payload: ["volume": .number(clamped)])
+        }
+    }
+
+    private func resetMediaState() {
+        pendingCameraStart = false
+        pendingMicStart = false
+        pendingSpeakerStart = false
+        cameraActive = false
+        micActive = false
+        speakerActive = false
+        cameraError = nil
+        micError = nil
+        speakerError = nil
+        camera.stop()
+        audio.stopInput()
+        audio.stopOutput()
+    }
+
+    /// 16 bayt başlık: "WDC1", tür (1=kamera, 2=mikrofon), a, b + veri.
+    private func makeMediaPacket(kind: Int, a: Int, b: Int, payload: Data) -> Data {
+        var data = Data(capacity: 16 + payload.count)
+        data.append(contentsOf: [0x57, 0x44, 0x43, 0x31])
+        Self.appendInt32BE(&data, kind)
+        Self.appendInt32BE(&data, a)
+        Self.appendInt32BE(&data, b)
+        data.append(payload)
+        return data
+    }
+
+    private static func appendInt32BE(_ data: inout Data, _ value: Int) {
+        var be = UInt32(truncatingIfNeeded: value).bigEndian
+        withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
+    }
+
+    private func sendCameraFrame(jpeg: Data, width: Int, height: Int) {
+        guard cameraActive, let socket else { return }
+        socket.send(.data(makeMediaPacket(kind: 1, a: width, b: height, payload: jpeg))) { _ in }
+    }
+
+    private func sendMicPcm(_ pcm: Data) {
+        guard micActive, let socket else { return }
+        socket.send(.data(makeMediaPacket(kind: 2, a: 48000, b: 1, payload: pcm))) { _ in }
     }
 
     func scrollMouse(delta: Int) {
@@ -229,7 +387,9 @@ final class ConnectionManager: ObservableObject {
                     case .string(let text):
                         self.handle(text: text)
                     case .data(let data):
-                        if self.isScreenFrame(data) {
+                        if let first = self.firstInt32(data), first == -1 {
+                            self.handleSpeakerAudio(data)
+                        } else if self.isScreenFrame(data) {
                             self.handleScreenFrame(data)
                         } else {
                             self.handle(text: String(decoding: data, as: UTF8.self))
@@ -282,22 +442,125 @@ final class ConnectionManager: ObservableObject {
                 }
             }
             screenError = nil
+            pendingScreenStart = false
             screenActive = true
         case MessageTypes.screenStopped:
+            pendingScreenStart = false
             screenActive = false
             screenImage = nil
+        case MessageTypes.cameraStarted:
+            pendingCameraStart = false
+            cameraError = nil
+            if let position = envelope.payload?.objectValue?["position"]?.stringValue {
+                cameraPosition = position
+            }
+            cameraActive = true
+            camera.start { [weak self] ok in
+                guard let self else { return }
+                if !ok {
+                    self.cameraActive = false
+                    self.pendingCameraStart = false
+                    self.send(type: MessageTypes.cameraStop)
+                }
+            }
+        case MessageTypes.cameraStopped:
+            pendingCameraStart = false
+            cameraActive = false
+            camera.stop()
+        case MessageTypes.micStarted:
+            pendingMicStart = false
+            micError = nil
+            micActive = true
+            audio.startInput { [weak self] ok in
+                guard let self else { return }
+                if !ok {
+                    self.micActive = false
+                    self.pendingMicStart = false
+                    self.send(type: MessageTypes.micStop)
+                }
+            }
+        case MessageTypes.micStopped:
+            pendingMicStart = false
+            micActive = false
+            audio.stopInput()
+        case MessageTypes.speakerStarted:
+            pendingSpeakerStart = false
+            speakerError = nil
+            if let volume = envelope.payload?.objectValue?["volume"]?.doubleValue {
+                speakerVolume = min(1, max(0, volume))
+            }
+            speakerActive = true
+            audio.startOutput { [weak self] ok in
+                guard let self else { return }
+                if !ok {
+                    self.speakerActive = false
+                    self.pendingSpeakerStart = false
+                    self.send(type: MessageTypes.speakerStop)
+                }
+            }
+            send(type: MessageTypes.speakerVolume, payload: ["volume": .number(speakerVolume)])
+        case MessageTypes.speakerStopped:
+            pendingSpeakerStart = false
+            speakerActive = false
+            audio.stopOutput()
         case MessageTypes.error:
             if let payload: ErrorPayload = decodePayload(ErrorPayload.self, from: envelope.payload) {
                 lastError = "\(payload.code): \(payload.message)"
-                if payload.code == "E007" || payload.code == "E011" {
+                if payload.code == "E007" {
+                    pendingScreenStart = false
                     screenActive = false
                     screenImage = nil
                     screenError = payload.message
+                } else if payload.code == "E005" {
+                    pendingCameraStart = false
+                    cameraError = payload.message
+                } else if payload.code == "E006" {
+                    if pendingMicStart {
+                        pendingMicStart = false
+                        micError = payload.message
+                    }
+                    if pendingSpeakerStart {
+                        pendingSpeakerStart = false
+                        speakerError = payload.message
+                    }
+                } else if payload.code == "E011" {
+                    if pendingScreenStart {
+                        pendingScreenStart = false
+                        screenActive = false
+                        screenImage = nil
+                        screenError = payload.message
+                    }
+                    if pendingCameraStart {
+                        pendingCameraStart = false
+                        cameraError = payload.message
+                    }
+                    if pendingMicStart {
+                        pendingMicStart = false
+                        micError = payload.message
+                    }
+                    if pendingSpeakerStart {
+                        pendingSpeakerStart = false
+                        speakerError = payload.message
+                    }
                 }
             }
         default:
             break
         }
+    }
+
+    private func firstInt32(_ data: Data) -> Int? {
+        guard data.count >= 4 else { return nil }
+        let base = data.startIndex
+        let raw = (UInt32(data[base]) << 24) | (UInt32(data[base + 1]) << 16) | (UInt32(data[base + 2]) << 8) | UInt32(data[base + 3])
+        return Int(Int32(bitPattern: raw))
+    }
+
+    /// Hoparlör PCM'i (Windows → iOS): 16 bayt başlık (-1, 48000, 1, örnek sayısı) + s16le mono PCM.
+    private func handleSpeakerAudio(_ data: Data) {
+        guard speakerActive, data.count > 16 else { return }
+        let pcm = data.subdata(in: (data.startIndex + 16)..<data.endIndex)
+        audio.enqueuePcm(pcm)
     }
 
     private func isScreenFrame(_ data: Data) -> Bool {
@@ -381,6 +644,7 @@ final class ConnectionManager: ObservableObject {
             return
         }
         resetScreen()
+        resetMediaState()
         if state != .disconnected {
             state = .disconnected
         }

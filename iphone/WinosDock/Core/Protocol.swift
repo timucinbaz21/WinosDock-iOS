@@ -39,6 +39,20 @@ enum MessageTypes {
     static let inputMouseScroll = "input.mouseScroll"
     static let inputKey = "input.key"
     static let inputText = "input.text"
+    static let cameraStart = "camera.start"
+    static let cameraStop = "camera.stop"
+    static let cameraSwitch = "camera.switch"
+    static let cameraStarted = "camera.started"
+    static let cameraStopped = "camera.stopped"
+    static let micStart = "mic.start"
+    static let micStop = "mic.stop"
+    static let micStarted = "mic.started"
+    static let micStopped = "mic.stopped"
+    static let speakerStart = "speaker.start"
+    static let speakerStop = "speaker.stop"
+    static let speakerStarted = "speaker.started"
+    static let speakerStopped = "speaker.stopped"
+    static let speakerVolume = "speaker.volume"
 }
 
 /// Zarf: { "v":1, "type":"...", "id":"uuid", "ts":..., "payload":{...} }
