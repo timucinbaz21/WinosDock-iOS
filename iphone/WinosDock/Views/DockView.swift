@@ -4,6 +4,7 @@ import UIKit
 /// Dock sekmesi: üstte uygulama kısayolları, altta medya kartı (Bölüm 6.1).
 struct DockView: View {
     @EnvironmentObject private var connection: ConnectionManager
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var showConnect: Bool
     @State private var showHelp = false
     @State private var isDragging = false
@@ -18,6 +19,12 @@ struct DockView: View {
                     header
                     if connection.state != .paired {
                         offlineCard
+                    } else if verticalSizeClass == .compact {
+                        // Yatay telefonda iki sütun: solda kısayollar, sağda medya kartı (FAZ 8).
+                        HStack(alignment: .top, spacing: 16) {
+                            appGrid
+                            mediaCard
+                        }
                     } else {
                         appGrid
                         mediaCard
