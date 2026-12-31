@@ -16,6 +16,8 @@ struct ScreenView: View {
     @State private var ctrlSticky = false
     @State private var shiftSticky = false
     @State private var altSticky = false
+    @State private var controlsVisible = true
+    @State private var hideControlsWork: DispatchWorkItem?
     @FocusState private var textFocused: Bool
 
     var body: some View {
@@ -31,9 +33,18 @@ struct ScreenView: View {
             HelpSheet(title: "Ekran", text: HelpTexts.screen)
         }
         .onDisappear {
+            hideControlsWork?.cancel()
             closeKeyboard()
             if connection.screenActive {
                 connection.stopScreen()
+            }
+        }
+        .onChange(of: keyboardOpen) { open in
+            if open {
+                hideControlsWork?.cancel()
+                controlsVisible = true
+            } else {
+                revealControls()
             }
         }
     }
@@ -145,15 +156,18 @@ struct ScreenView: View {
                 image: connection.screenImage,
                 screenSize: CGSize(width: connection.screenWidthPixels, height: connection.screenHeightPixels),
                 onClick: { x, y, isDouble in
+                    revealControls()
                     connection.clickMouse(button: "left", double: isDouble, x: x, y: y)
                     if autoKeyboard && !keyboardOpen && !isDouble {
                         openKeyboard()
                     }
                 },
                 onDrag: { action, x, y in
+                    revealControls()
                     connection.mouseDrag(action: action, x: x, y: y)
                 },
                 onScroll: { delta in
+                    revealControls()
                     connection.scrollMouse(delta: delta)
                 })
                 .ignoresSafeArea()
@@ -210,7 +224,28 @@ struct ScreenView: View {
                     keyboardBar
                 }
             }
+            .opacity(controlsVisible ? 1 : 0)
+            .allowsHitTesting(controlsVisible)
+            .animation(.easeInOut(duration: 0.2), value: controlsVisible)
         }
+        .onAppear {
+            revealControls()
+        }
+    }
+
+    /// Ekran üstü düğmeleri gösterir ve 3,5 saniye dokunma olmazsa gizler.
+    private func revealControls() {
+        hideControlsWork?.cancel()
+        if !controlsVisible {
+            controlsVisible = true
+        }
+        let work = DispatchWorkItem {
+            if !keyboardOpen && !showHelp {
+                controlsVisible = false
+            }
+        }
+        hideControlsWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
 
     // MARK: - Ekran üstü klavye
@@ -388,7 +423,10 @@ struct ScreenView: View {
     }
 
     private func mirrorButton(system: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: {
+            revealControls()
+            action()
+        }) {
             Image(systemName: system)
                 .font(.footnote.bold())
                 .foregroundColor(.wdText)
