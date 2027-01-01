@@ -94,12 +94,13 @@ enum MessageFactory {
     }
 }
 
-/// Pairing QR içeriği.
+/// Pairing QR içeriği. hosts: Windows'un önerdiği diğer adresler (telefon sırayla dener).
 struct PairingPayload: Codable, Equatable {
     let host: String
     let port: Int
     let token: String
     let certFingerprint: String
+    let hosts: [String]?
 
     static func parse(_ json: String) -> PairingPayload? {
         guard let data = json.data(using: .utf8) else { return nil }

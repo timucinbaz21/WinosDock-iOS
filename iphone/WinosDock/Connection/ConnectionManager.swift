@@ -87,9 +87,14 @@ final class ConnectionManager: ObservableObject {
     private var autoDiscoveryStarted = false
     private var lastDiscoveryConnect: TimeInterval = 0
 
+    /// Telefonun sırayla deneyeceği sunucu adresleri (Wi-Fi, Ethernet, iPhone USB paylaşımı).
+    private var candidateHosts: [String] = []
+    private var hostIndex = 0
+
     private static let lastFingerprintKey = "winosdock.lastFingerprint"
     private static let lastHostKey = "winosdock.lastHost"
     private static let lastPortKey = "winosdock.lastPort"
+    private static let lastHostsKey = "winosdock.lastHosts"
 
     /// Kayıtlı sunucu var mı (bir kez QR ile eşleştirildiyse true).
     var hasSavedServer: Bool {
@@ -100,9 +105,14 @@ final class ConnectionManager: ObservableObject {
     private var deviceModel: String { UIDevice.current.model }
     private var deviceFingerprint: String { DeviceIdentity.fingerprint(deviceModel: deviceModel) }
 
-    /// QR içeriğindeki bilgilerle bağlanır.
+    /// QR içeriğindeki bilgilerle bağlanır; QR'daki diğer adresler de sırayla denenir.
     func pair(payload: PairingPayload) {
-        connect(host: payload.host, port: payload.port, token: payload.token, fingerprint: payload.certFingerprint)
+        connect(
+            host: payload.host,
+            port: payload.port,
+            token: payload.token,
+            fingerprint: payload.certFingerprint,
+            alternates: payload.hosts ?? [])
     }
 
     /// Kayıtlı parmak iziyle (bilinen cihaz) bağlanır.
@@ -123,7 +133,8 @@ final class ConnectionManager: ObservableObject {
               !host.isEmpty else { return }
         let savedPort = UserDefaults.standard.integer(forKey: Self.lastPortKey)
         let port = savedPort > 0 ? savedPort : ProtocolConstants.defaultPort
-        connect(host: host, port: port, token: nil, fingerprint: fingerprint)
+        let savedHosts = UserDefaults.standard.stringArray(forKey: Self.lastHostsKey) ?? []
+        connect(host: host, port: port, token: nil, fingerprint: fingerprint, alternates: savedHosts)
         startAutoDiscovery()
     }
 
@@ -150,21 +161,43 @@ final class ConnectionManager: ObservableObject {
         autoDiscoverer?.start()
     }
 
-    /// Bağlantıyı başlatır.
-    func connect(host: String, port: Int, token: String?, fingerprint: String?) {
-        self.host = host
+    /// Bağlantıyı başlatır. alternates: bağlantı kurulamazsa sırayla denenecek diğer adresler.
+    func connect(host: String, port: Int, token: String?, fingerprint: String?, alternates: [String] = []) {
+        var hosts: [String] = []
+        func addHost(_ value: String) {
+            let item = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !item.isEmpty && !hosts.contains(item) {
+                hosts.append(item)
+            }
+        }
+        addHost(host)
+        alternates.forEach(addHost)
+        if let fingerprint, UserDefaults.standard.string(forKey: Self.lastFingerprintKey) == fingerprint {
+            (UserDefaults.standard.stringArray(forKey: Self.lastHostsKey) ?? []).forEach(addHost)
+        }
+        self.candidateHosts = hosts
+        self.hostIndex = 0
+        self.host = hosts.first ?? host
         self.port = port
         self.pendingToken = token
         self.fingerprint = fingerprint
         if let fingerprint {
             UserDefaults.standard.set(fingerprint, forKey: Self.lastFingerprintKey)
-            UserDefaults.standard.set(host, forKey: Self.lastHostKey)
+            UserDefaults.standard.set(hosts, forKey: Self.lastHostsKey)
+            UserDefaults.standard.set(self.host, forKey: Self.lastHostKey)
             UserDefaults.standard.set(port, forKey: Self.lastPortKey)
         }
         shouldReconnect = true
         backoff.reset()
         cancelReconnect()
         openSocket()
+    }
+
+    /// Bağlantı kurulamazsa sıradaki aday adrese geçer (ör. Wi-Fi erişilemiyorsa iPhone USB paylaşımı).
+    private func rotateHost() {
+        guard candidateHosts.count > 1 else { return }
+        hostIndex = (hostIndex + 1) % candidateHosts.count
+        host = candidateHosts[hostIndex]
     }
 
     /// Bağlantıyı kapatır.
@@ -182,6 +215,8 @@ final class ConnectionManager: ObservableObject {
         session?.invalidateAndCancel()
         session = nil
         state = .disconnected
+        candidateHosts = []
+        hostIndex = 0
         dockApps = []
         media = nil
         resetScreen()
@@ -410,7 +445,16 @@ final class ConnectionManager: ObservableObject {
             state = .failed("Bağlantı bilgisi eksik.")
             return
         }
+        heartbeat?.invalidate()
+        heartbeat = nil
+        receiveTask?.cancel()
+        receiveTask = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        session?.invalidateAndCancel()
+        session = nil
         state = .connecting
+        lastError = nil
         let configuration = URLSessionConfiguration.ephemeral
         let delegate = PinningDelegate(expectedFingerprint: fingerprint)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
@@ -430,12 +474,10 @@ final class ConnectionManager: ObservableObject {
         task.maximumMessageSize = 4 * 1024 * 1024
         socket = task
         task.resume()
-        state = .connected
         startReceiving(task)
-        let token = pendingToken
-        pendingToken = nil
         sendHello()
-        if let token {
+        // Token, pairAck gelene kadar saklanır; bağlantı koparsa tekrar denenir.
+        if let token = pendingToken {
             sendPair(token: token)
         }
     }
@@ -462,7 +504,7 @@ final class ConnectionManager: ObservableObject {
                         break
                     }
                 } catch {
-                    self?.handleDisconnect(error: error)
+                    self?.handleDisconnect(task: task, error: error)
                     return
                 }
             }
@@ -475,13 +517,21 @@ final class ConnectionManager: ObservableObject {
             return
         }
 
+        // Sunucudan ilk mesaj geldiyse gerçekten ulaşıldı.
+        if state == .connecting {
+            state = .connected
+        }
+
         switch envelope.type {
         case MessageTypes.helloAck:
             if envelope.payload?.objectValue?["known"]?.boolValue == true {
                 markPaired()
+            } else if pendingToken == nil {
+                lastError = "Bu cihaz bilgisayarda tanınmıyor. Windows'ta yeni QR oluşturup okut."
             }
         case MessageTypes.pairAck:
             if envelope.payload?.objectValue?["ok"]?.boolValue == true {
+                pendingToken = nil
                 markPaired()
             } else {
                 lastError = "Eşleştirme reddedildi."
@@ -594,6 +644,16 @@ final class ConnectionManager: ObservableObject {
                         pendingSpeakerStart = false
                         speakerError = payload.message
                     }
+                } else if payload.code == "E013" {
+                    // Token geçersiz/süresi dolmuş olabilir. Token sunucuda tüketildiyse cihaz artık
+                    // bilinen cihazdır; hello yeniden gönderilince otomatik eşleşir.
+                    pendingToken = nil
+                    lastError = payload.message
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        guard let self, self.shouldReconnect, self.state != .paired else { return }
+                        self.openSocket()
+                    }
                 } else if payload.code == "E011" {
                     if pendingScreenStart {
                         pendingScreenStart = false
@@ -663,7 +723,23 @@ final class ConnectionManager: ObservableObject {
 
     private func markPaired() {
         state = .paired
+        pendingToken = nil
+        lastError = nil
         backoff.reset()
+        // Çalışan adresi ilk sıraya al ve kaydet; sonraki açılışta önce o denenir.
+        if let fingerprint {
+            if let current = host, let index = candidateHosts.firstIndex(of: current) {
+                candidateHosts.remove(at: index)
+                candidateHosts.insert(current, at: 0)
+                hostIndex = 0
+            }
+            UserDefaults.standard.set(fingerprint, forKey: Self.lastFingerprintKey)
+            UserDefaults.standard.set(port, forKey: Self.lastPortKey)
+            if let current = host {
+                UserDefaults.standard.set(current, forKey: Self.lastHostKey)
+            }
+            UserDefaults.standard.set(candidateHosts, forKey: Self.lastHostsKey)
+        }
         autoDiscoverer?.stop()
         startHeartbeat()
         requestDockList()
@@ -707,27 +783,33 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    private func handleDisconnect(error: Error?) {
+    private func handleDisconnect(task: URLSessionWebSocketTask, error: Error?) {
+        // Eski bir soketin geç gelen hatası yeni bağlantıyı bozmasın.
+        guard socket === task else { return }
+        let wasPaired = state == .paired
         heartbeat?.invalidate()
         heartbeat = nil
         socket = nil
         session?.invalidateAndCancel()
         session = nil
-        if let urlError = error as? URLError, urlError.code == .cancelled {
-            return
-        }
         resetScreen()
         resetMediaState()
         if state != .disconnected {
             state = .disconnected
         }
-        if shouldReconnect {
-            scheduleReconnect()
-            if autoDiscoveryStarted {
-                // Bağlantı kopunca mDNS'i tazele: bilgisayarın IP'si değişmiş olabilir.
-                autoDiscoverer?.stop()
-                autoDiscoverer?.start()
+        guard shouldReconnect else { return }
+        // Eşleşmiş bağlantı kopmuşsa önce aynı adres denenir; eşleşmemişse sıradaki aday adrese geçilir.
+        if !wasPaired {
+            rotateHost()
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                lastError = "Bağlantı kurulamadı: \(host ?? "")"
             }
+        }
+        scheduleReconnect()
+        if autoDiscoveryStarted {
+            // Bağlantı kopunca mDNS'i tazele: bilgisayarın IP'si değişmiş olabilir.
+            autoDiscoverer?.stop()
+            autoDiscoverer?.start()
         }
     }
 
