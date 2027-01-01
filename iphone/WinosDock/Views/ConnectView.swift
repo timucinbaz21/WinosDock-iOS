@@ -33,6 +33,11 @@ struct ConnectView: View {
                         Text(statusText)
                             .font(.headline)
                             .foregroundColor(.wdText)
+                        if connection.state == .connecting, let trying = connection.host {
+                            Text("Denenen adres: \(trying)")
+                                .font(.footnote)
+                                .foregroundColor(.wdMuted)
+                        }
                         if let error = connection.lastError {
                             Text(error)
                                 .font(.footnote)

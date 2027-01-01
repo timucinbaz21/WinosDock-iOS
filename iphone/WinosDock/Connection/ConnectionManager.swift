@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Security
+import Network
 
 /// WebSocket bağlantı yöneticisi: wss + sertifika pinning, hello/pair, heartbeat,
 /// üstel yeniden bağlanma ve Dock/medya komutları (FAZ 0-2).
@@ -51,6 +52,13 @@ final class ConnectionManager: ObservableObject {
     private var pendingSpeakerStart = false
 
     init() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let wifi = path.usesInterfaceType(.wifi)
+            DispatchQueue.main.async {
+                self?.isOnWiFi = wifi
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.winosdock.pathmonitor"))
         camera.onFrame = { [weak self] jpeg, width, height in
             DispatchQueue.main.async {
                 self?.sendCameraFrame(jpeg: jpeg, width: width, height: height)
@@ -90,6 +98,10 @@ final class ConnectionManager: ObservableObject {
     /// Telefonun sırayla deneyeceği sunucu adresleri (Wi-Fi, Ethernet, iPhone USB paylaşımı).
     private var candidateHosts: [String] = []
     private var hostIndex = 0
+    /// Her adres denemesi için en fazla bu süre beklenir; ulaşılamayan adres sırayı tıkamasın.
+    private var connectTimeoutTask: Task<Void, Never>?
+    private let pathMonitor = NWPathMonitor()
+    private var isOnWiFi = true
 
     private static let lastFingerprintKey = "winosdock.lastFingerprint"
     private static let lastHostKey = "winosdock.lastHost"
@@ -175,6 +187,7 @@ final class ConnectionManager: ObservableObject {
         if let fingerprint, UserDefaults.standard.string(forKey: Self.lastFingerprintKey) == fingerprint {
             (UserDefaults.standard.stringArray(forKey: Self.lastHostsKey) ?? []).forEach(addHost)
         }
+        hosts = Self.orderHosts(hosts, wifi: isOnWiFi)
         self.candidateHosts = hosts
         self.hostIndex = 0
         self.host = hosts.first ?? host
@@ -200,12 +213,28 @@ final class ConnectionManager: ObservableObject {
         host = candidateHosts[hostIndex]
     }
 
+    /// Wi-Fi kapalıyken önce Tailscale (100.x), sonra USB paylaşımı (172.20.x) denenir.
+    private static func orderHosts(_ hosts: [String], wifi: Bool) -> [String] {
+        guard !wifi else { return hosts }
+        func rank(_ value: String) -> Int {
+            if value.hasPrefix("100.") { return 0 }
+            if value.hasPrefix("172.20.") { return 1 }
+            return 2
+        }
+        return hosts.enumerated().sorted { left, right in
+            let a = rank(left.element)
+            let b = rank(right.element)
+            return a != b ? a < b : left.offset < right.offset
+        }.map { $0.element }
+    }
+
     /// Bağlantıyı kapatır.
     func disconnect() {
         shouldReconnect = false
         autoDiscoveryStarted = false
         autoDiscoverer?.stop()
         cancelReconnect()
+        cancelConnectTimeout()
         heartbeat?.invalidate()
         heartbeat = nil
         receiveTask?.cancel()
@@ -445,6 +474,7 @@ final class ConnectionManager: ObservableObject {
             state = .failed("Bağlantı bilgisi eksik.")
             return
         }
+        cancelConnectTimeout()
         heartbeat?.invalidate()
         heartbeat = nil
         receiveTask?.cancel()
@@ -480,6 +510,17 @@ final class ConnectionManager: ObservableObject {
         if let token = pendingToken {
             sendPair(token: token)
         }
+        // Ulaşılamayan adreste uzun süre asılı kalma: 6 saniyede sıradaki adrese geç.
+        connectTimeoutTask = Task { [weak self, weak task] in
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled, let self, let task, self.socket === task, self.state == .connecting else { return }
+            self.handleDisconnect(task: task, error: URLError(.timedOut))
+        }
+    }
+
+    private func cancelConnectTimeout() {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
     }
 
     private func startReceiving(_ task: URLSessionWebSocketTask) {
@@ -722,6 +763,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func markPaired() {
+        cancelConnectTimeout()
         state = .paired
         pendingToken = nil
         lastError = nil
@@ -790,6 +832,7 @@ final class ConnectionManager: ObservableObject {
     private func handleDisconnect(task: URLSessionWebSocketTask, error: Error?) {
         // Eski bir soketin geç gelen hatası yeni bağlantıyı bozmasın.
         guard socket === task else { return }
+        cancelConnectTimeout()
         let wasPaired = state == .paired
         heartbeat?.invalidate()
         heartbeat = nil
@@ -806,6 +849,8 @@ final class ConnectionManager: ObservableObject {
         if !wasPaired {
             let failedHost = host ?? ""
             rotateHost()
+            // Sıradaki adres beklemeden denenir (geri çekilme yalnızca eşleşmiş bağlantı kopunca büyür).
+            backoff = ReconnectBackoff()
             if let urlError = error as? URLError, urlError.code == .cancelled {
                 lastError = "Bağlantı kurulamadı: \(failedHost)"
             } else if let urlError = error as? URLError {
