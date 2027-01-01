@@ -504,7 +504,7 @@ final class ConnectionManager: ObservableObject {
                         break
                     }
                 } catch {
-                    self?.handleDisconnect(task: task, error: error)
+                    if let self, self.socket === task { self.handleDisconnect(task: task, error: error) }
                     return
                 }
             }
@@ -767,9 +767,13 @@ final class ConnectionManager: ObservableObject {
         guard let socket else { return }
         let envelope = MessageFactory.build(type: type, payload: payload)
         guard let data = try? MessageFactory.encode(envelope) else { return }
-        socket.send(.data(data)) { [weak self] error in
-            if let error {
-                Task { @MainActor in self?.lastError = error.localizedDescription }
+        let task = socket
+        task.send(.data(data)) { [weak self, weak task] error in
+            guard let error else { return }
+            Task { @MainActor in
+                // Eski (iptal edilmiş) soketin "vazgeçildi" hatası yeni bağlantının mesajını ezmesin.
+                guard let self, let task, self.socket === task else { return }
+                self.lastError = error.localizedDescription
             }
         }
     }
@@ -800,9 +804,13 @@ final class ConnectionManager: ObservableObject {
         guard shouldReconnect else { return }
         // Eşleşmiş bağlantı kopmuşsa önce aynı adres denenir; eşleşmemişse sıradaki aday adrese geçilir.
         if !wasPaired {
+            let failedHost = host ?? ""
             rotateHost()
             if let urlError = error as? URLError, urlError.code == .cancelled {
-                lastError = "Bağlantı kurulamadı: \(host ?? "")"
+                lastError = "Bağlantı kurulamadı: \(failedHost)"
+            } else if let urlError = error as? URLError {
+                // TLS/ATS/ağ hatasını kullanıcıya olduğu gibi göster (ör. güvenli bağlantı kurulamadı).
+                lastError = "Bağlantı kurulamadı: \(failedHost) — \(urlError.localizedDescription)"
             }
         }
         scheduleReconnect()
