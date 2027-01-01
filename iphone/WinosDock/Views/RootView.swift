@@ -67,8 +67,13 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active && connection.state != .paired {
-                connection.autoConnect()
+            if phase == .active {
+                if connection.state != .paired {
+                    connection.autoConnect()
+                } else {
+                    // Öne gelince kısayol listesini tazele (PC'de eklenen/silinen kısayollar hemen görünür).
+                    connection.requestDockList()
+                }
             }
         }
         .onDisappear {

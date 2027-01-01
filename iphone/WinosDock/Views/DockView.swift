@@ -19,14 +19,14 @@ struct DockView: View {
             ZStack(alignment: .bottom) {
                 Color.wdBackground.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
                         header
                         if connection.state != .paired {
                             offlineCard
                         } else {
                             appGrid(
                                 availableWidth: max(200, geo.size.width - 40),
-                                availableHeight: max(200, geo.size.height - 236))
+                                availableHeight: max(200, geo.size.height - 200))
                         }
                     }
                     .padding(.horizontal, 20)
@@ -45,29 +45,19 @@ struct DockView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center) {
-                Text("Dock")
-                    .font(.largeTitle.bold())
-                    .foregroundColor(.wdText)
-                Spacer()
-                Button {
-                    showHelp = true
-                } label: {
-                    Image(systemName: "questionmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .wdHeaderIcon()
-                }
-                .buttonStyle(.plain)
+        HStack(alignment: .center) {
+            Text("Dock")
+                .font(.largeTitle.bold())
+                .foregroundColor(.wdText)
+            Spacer()
+            Button {
+                showHelp = true
+            } label: {
+                Image(systemName: "questionmark.circle.fill")
+                    .symbolRenderingMode(.hierarchical)
+                    .wdHeaderIcon()
             }
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(connection.state == .paired ? Color.wdSuccess : Color.wdMuted)
-                    .frame(width: 7, height: 7)
-                Text(connection.state == .paired ? "Bağlı: \(connection.host ?? "")" : "Bağlı değil")
-                    .font(.footnote)
-                    .foregroundColor(.wdMuted)
-            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -105,21 +95,24 @@ struct DockView: View {
 
     /// Uygulama sayısına ve ekran boyutuna göre simgelerin hepsi ekrana sığacak düzeni seçer.
     private func dockGridMetrics(count: Int, width: CGFloat, height: CGFloat) -> DockGridMetrics {
-        let rowSpacing: CGFloat = 14
-        let labelHeight: CGFloat = 26
+        let rowSpacing: CGFloat = 16
+        let labelHeight: CGFloat = 28
         var best = DockGridMetrics(columns: 4, iconSize: 0, columnSpacing: 16, rowSpacing: rowSpacing)
         guard count > 0 else { return best }
-        for columns in 4...10 {
+        let minColumns = min(count, count <= 2 ? count : 3)
+        let maxColumns = min(10, max(minColumns, count))
+        for columns in minColumns...maxColumns {
             let columnSpacing: CGFloat = columns <= 6 ? 16 : 10
             let rows = Int(ceil(Double(count) / Double(columns)))
             let widthSize = (width - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns)
             let heightSize = (height - CGFloat(rows - 1) * rowSpacing) / CGFloat(rows) - labelHeight
-            let size = max(0, min(widthSize, heightSize))
+            // Büyük simgeler için üst sınır 150; ekrana sığmıyorsa sütun sayısı artar.
+            let size = min(150, max(0, min(widthSize, heightSize)))
             if size > best.iconSize {
                 best = DockGridMetrics(columns: columns, iconSize: size, columnSpacing: columnSpacing, rowSpacing: rowSpacing)
             }
             // Az sütunla (büyük simgeyle) rahat sığıyorsa onu seç; sığmıyorsa sütun artır.
-            if size >= 64 {
+            if size >= 96 {
                 break
             }
         }
@@ -131,10 +124,6 @@ struct DockView: View {
         let metrics = dockGridMetrics(count: apps.count, width: availableWidth, height: availableHeight)
         let columns = Array(repeating: GridItem(.flexible(), spacing: metrics.columnSpacing), count: metrics.columns)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Kısayollar")
-                .font(.footnote.weight(.semibold))
-                .foregroundColor(.wdMuted)
-                .textCase(.uppercase)
             if apps.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.grid.2x2")
