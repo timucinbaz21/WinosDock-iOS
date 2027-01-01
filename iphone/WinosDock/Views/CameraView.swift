@@ -194,17 +194,30 @@ struct CameraPreviewView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            if let connection = previewLayer.connection, connection.isVideoOrientationSupported {
-                switch window?.windowScene?.interfaceOrientation {
-                case .landscapeLeft:
-                    connection.videoOrientation = .landscapeLeft
-                case .landscapeRight:
-                    connection.videoOrientation = .landscapeRight
-                case .portraitUpsideDown:
-                    connection.videoOrientation = .portraitUpsideDown
-                default:
-                    connection.videoOrientation = .portrait
-                }
+            updateVideoOrientation()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateVideoOrientation()
+        }
+
+        /// Önizleme katmanının yönünü ekranın o anki yönüne göre günceller.
+        func updateVideoOrientation() {
+            guard let connection = previewLayer.connection, connection.isVideoOrientationSupported else { return }
+            let target: AVCaptureVideoOrientation
+            switch window?.windowScene?.interfaceOrientation {
+            case .landscapeLeft:
+                target = .landscapeLeft
+            case .landscapeRight:
+                target = .landscapeRight
+            case .portraitUpsideDown:
+                target = .portraitUpsideDown
+            default:
+                target = .portrait
+            }
+            if connection.videoOrientation != target {
+                connection.videoOrientation = target
             }
         }
     }
@@ -221,5 +234,10 @@ struct CameraPreviewView: UIViewRepresentable {
             uiView.previewLayer.session = session
         }
         uiView.setNeedsLayout()
+    }
+
+    /// Görünüm kalkarken oturumu önizleme katmanından ayır (eski katman oturumu tutup donma yapmasın).
+    static func dismantleUIView(_ uiView: PreviewUIView, coordinator: ()) {
+        uiView.previewLayer.session = nil
     }
 }

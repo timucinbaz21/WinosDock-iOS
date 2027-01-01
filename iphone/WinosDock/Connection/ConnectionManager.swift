@@ -83,8 +83,19 @@ final class ConnectionManager: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var backoff = ReconnectBackoff()
     private var shouldReconnect = false
+    private var autoDiscoverer: MdnsDiscoverer?
+    private var autoDiscoveryStarted = false
+    private var lastDiscoveryConnect: TimeInterval = 0
 
     private static let lastFingerprintKey = "winosdock.lastFingerprint"
+    private static let lastHostKey = "winosdock.lastHost"
+    private static let lastPortKey = "winosdock.lastPort"
+
+    /// Kayıtlı sunucu var mı (bir kez QR ile eşleştirildiyse true).
+    var hasSavedServer: Bool {
+        let host = UserDefaults.standard.string(forKey: Self.lastHostKey) ?? ""
+        return !host.isEmpty && UserDefaults.standard.string(forKey: Self.lastFingerprintKey) != nil
+    }
 
     private var deviceModel: String { UIDevice.current.model }
     private var deviceFingerprint: String { DeviceIdentity.fingerprint(deviceModel: deviceModel) }
@@ -103,6 +114,42 @@ final class ConnectionManager: ObservableObject {
         connect(host: host, port: port, token: nil, fingerprint: saved)
     }
 
+    /// Uygulama açılınca kayıtlı bilgisayara kendiliğinden bağlanır (QR bir kez okutulur).
+    /// Bilgisayarın IP'si değiştiyse mDNS keşfiyle yeni adresi bulur. Kablo gerekmez (Wi-Fi).
+    func autoConnect() {
+        guard !shouldReconnect else { return }
+        guard let fingerprint = UserDefaults.standard.string(forKey: Self.lastFingerprintKey),
+              let host = UserDefaults.standard.string(forKey: Self.lastHostKey),
+              !host.isEmpty else { return }
+        let savedPort = UserDefaults.standard.integer(forKey: Self.lastPortKey)
+        let port = savedPort > 0 ? savedPort : ProtocolConstants.defaultPort
+        connect(host: host, port: port, token: nil, fingerprint: fingerprint)
+        startAutoDiscovery()
+    }
+
+    /// mDNS keşfi: bilgisayarın adresi değişince kayıtlı parmak iziyle yeni adrese bağlanır.
+    private func startAutoDiscovery() {
+        if !autoDiscoveryStarted {
+            autoDiscoveryStarted = true
+            let discoverer = autoDiscoverer ?? MdnsDiscoverer()
+            autoDiscoverer = discoverer
+            discoverer.onService = { [weak self] host, port in
+                guard let self else { return }
+                let clean = host.hasSuffix(".") ? String(host.dropLast()) : host
+                guard !clean.isEmpty, port > 0 else { return }
+                if self.state == .paired { return }
+                if clean == self.host && port == self.port { return }
+                let now = Date().timeIntervalSince1970
+                guard now - self.lastDiscoveryConnect > 3 else { return }
+                guard let fp = self.fingerprint ?? UserDefaults.standard.string(forKey: Self.lastFingerprintKey) else { return }
+                self.lastDiscoveryConnect = now
+                self.connect(host: clean, port: port, token: nil, fingerprint: fp)
+            }
+        }
+        autoDiscoverer?.stop()
+        autoDiscoverer?.start()
+    }
+
     /// Bağlantıyı başlatır.
     func connect(host: String, port: Int, token: String?, fingerprint: String?) {
         self.host = host
@@ -111,6 +158,8 @@ final class ConnectionManager: ObservableObject {
         self.fingerprint = fingerprint
         if let fingerprint {
             UserDefaults.standard.set(fingerprint, forKey: Self.lastFingerprintKey)
+            UserDefaults.standard.set(host, forKey: Self.lastHostKey)
+            UserDefaults.standard.set(port, forKey: Self.lastPortKey)
         }
         shouldReconnect = true
         backoff.reset()
@@ -121,6 +170,8 @@ final class ConnectionManager: ObservableObject {
     /// Bağlantıyı kapatır.
     func disconnect() {
         shouldReconnect = false
+        autoDiscoveryStarted = false
+        autoDiscoverer?.stop()
         cancelReconnect()
         heartbeat?.invalidate()
         heartbeat = nil
@@ -613,6 +664,7 @@ final class ConnectionManager: ObservableObject {
     private func markPaired() {
         state = .paired
         backoff.reset()
+        autoDiscoverer?.stop()
         startHeartbeat()
         requestDockList()
         requestMediaState()
@@ -671,6 +723,11 @@ final class ConnectionManager: ObservableObject {
         }
         if shouldReconnect {
             scheduleReconnect()
+            if autoDiscoveryStarted {
+                // Bağlantı kopunca mDNS'i tazele: bilgisayarın IP'si değişmiş olabilir.
+                autoDiscoverer?.stop()
+                autoDiscoverer?.start()
+            }
         }
     }
 

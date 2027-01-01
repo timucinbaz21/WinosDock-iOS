@@ -13,6 +13,9 @@ final class MdnsDiscoverer: NSObject, ObservableObject, NetServiceBrowserDelegat
     @Published private(set) var services: [Service] = []
     @Published private(set) var isSearching = false
 
+    /// Bir bilgisayarın adresi çözüldüğünde çağrılır: (host, port).
+    var onService: ((String, Int) -> Void)?
+
     private let browser = NetServiceBrowser()
     private var resolvers: [String: NetService] = [:]
 
@@ -61,6 +64,9 @@ final class MdnsDiscoverer: NSObject, ObservableObject, NetServiceBrowserDelegat
         guard let index = services.firstIndex(where: { $0.id == sender.name }) else { return }
         services[index].host = sender.hostName
         services[index].port = sender.port
+        if let host = sender.hostName, sender.port > 0 {
+            onService?(host, sender.port)
+        }
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {

@@ -18,10 +18,34 @@ final class CameraPublisher: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
 
     private(set) var position: AVCaptureDevice.Position = .back
 
+    /// Telefonun o anki yönü: kareler dönünce yan çıkmaz, akış donmadan sürer.
+    private var deviceOrientation: UIDeviceOrientation = .portrait
+
     /// Kare hazır: (JPEG, genişlik, yükseklik). Arka planda çağrılır.
     var onFrame: ((Data, Int, Int) -> Void)?
     /// Hata mesajı; ana iş parçacığında çağrılır.
     var onError: ((String) -> Void)?
+
+    override init() {
+        super.init()
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(orientationChanged),
+            name: UIDevice.orientationDidChangeNotification,
+            object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func orientationChanged() {
+        let orientation = UIDevice.current.orientation
+        if orientation.isPortrait || orientation.isLandscape {
+            deviceOrientation = orientation
+        }
+    }
 
     static func requestPermission(_ completion: @escaping (Bool) -> Void) {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -143,9 +167,7 @@ final class CameraPublisher: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
         let isBack = position == .back
         autoreleasepool {
             let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-            // Sensör yatay; dikey kullanımda arka kamera sağa, ön kamera sola aynalı döner.
-            let orientation: CGImagePropertyOrientation = isBack ? .right : .leftMirrored
-            let oriented = ciImage.oriented(orientation)
+            let oriented = ciImage.oriented(imageOrientation(isBack: isBack))
             guard let cgImage = ciContext.createCGImage(oriented, from: oriented.extent) else {
                 return
             }
@@ -153,6 +175,20 @@ final class CameraPublisher: NSObject, AVCaptureVideoDataOutputSampleBufferDeleg
                 return
             }
             onFrame?(data, cgImage.width, cgImage.height)
+        }
+    }
+
+    /// Sensör yataydır; telefonun o anki yönüne göre kareyi çevirir (ön kamera aynalı).
+    private func imageOrientation(isBack: Bool) -> CGImagePropertyOrientation {
+        switch deviceOrientation {
+        case .portraitUpsideDown:
+            return isBack ? .left : .rightMirrored
+        case .landscapeLeft:
+            return isBack ? .up : .upMirrored
+        case .landscapeRight:
+            return isBack ? .down : .downMirrored
+        default:
+            return isBack ? .right : .leftMirrored
         }
     }
 }

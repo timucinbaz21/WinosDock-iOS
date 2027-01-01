@@ -5,7 +5,7 @@ import SwiftUI
 /// Sekme düğmeleri (Dock, Ekran, Kontrol, Kamera) 3,5 saniye dokunulmazsa gizlenir; ekrana dokununca geri gelir.
 struct RootView: View {
     @EnvironmentObject private var connection: ConnectionManager
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showConnect = false
     @State private var selection = 0
     @State private var showSplash = true
@@ -13,19 +13,32 @@ struct RootView: View {
     @State private var hideTabsWork: DispatchWorkItem?
 
     var body: some View {
-        ZStack {
-            Group {
-                if verticalSizeClass == .compact {
-                    landscapeLayout
-                } else {
-                    portraitTabs
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            ZStack {
+                Color.wdBackground.ignoresSafeArea()
+                // İçerik her yönde aynı görünüm ağacında kalır (CameraView ve kamera önizlemesi
+                // yeniden oluşturulmaz); böylece telefon dönünce kamera donmaz.
+                ZStack(alignment: .bottomLeading) {
+                    tabContent
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .padding(.leading, landscape && tabsVisible ? 82 : 0)
+                        .padding(.bottom, !landscape && tabsVisible ? 60 : 0)
+                    if tabsVisible {
+                        if landscape {
+                            landscapeTabBar
+                        } else {
+                            bottomTabBar
+                        }
+                    }
                 }
-            }
-            .simultaneousGesture(TapGesture().onEnded { revealTabs() })
-            if showSplash {
-                splashView
-                    .transition(.opacity)
-                    .zIndex(10)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .simultaneousGesture(TapGesture().onEnded { revealTabs() })
+                if showSplash {
+                    splashView
+                        .transition(.opacity)
+                        .zIndex(10)
+                }
             }
         }
         .tint(.wdAccent)
@@ -38,7 +51,12 @@ struct RootView: View {
         }
         .onAppear {
             if connection.state != .paired {
-                showConnect = true
+                if connection.hasSavedServer {
+                    // Bir kez eşleştirilen bilgisayara otomatik bağlan (QR gerekmez).
+                    connection.autoConnect()
+                } else {
+                    showConnect = true
+                }
             }
             // Açılış logosu 3,5 saniye görünür, sonra yumuşakça kalkar.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.1) {
@@ -46,6 +64,11 @@ struct RootView: View {
                     showSplash = false
                 }
                 revealTabs()
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && connection.state != .paired {
+                connection.autoConnect()
             }
         }
         .onDisappear {
@@ -114,19 +137,7 @@ struct RootView: View {
             })
     }
 
-    /// Portrede içerik üstte, cam sekme çubuğu altta. Çubuk otomatik gizlenir.
-    private var portraitTabs: some View {
-        VStack(spacing: 0) {
-            tabContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if tabsVisible {
-                bottomTabBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .background(Color.wdBackground.ignoresSafeArea())
-    }
-
+    /// Portrede altta cam sekme çubuğu. Çubuk otomatik gizlenir.
     private var bottomTabBar: some View {
         HStack(spacing: 0) {
             tabButton(0, title: "Dock")
@@ -137,6 +148,7 @@ struct RootView: View {
         .padding(.horizontal, 8)
         .padding(.top, 4)
         .padding(.bottom, 2)
+        .frame(maxWidth: .infinity)
         .background(
             Rectangle()
                 .fill(.ultraThinMaterial)
@@ -147,32 +159,29 @@ struct RootView: View {
                 .fill(Color.wdBorder.opacity(0.5))
                 .frame(height: 0.5),
             alignment: .top)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private var landscapeLayout: some View {
-        HStack(spacing: 0) {
-            if tabsVisible {
-                VStack(spacing: 4) {
-                    tabButton(0, title: "Dock")
-                    tabButton(1, title: "Ekran")
-                    tabButton(2, title: "Kontrol")
-                    tabButton(3, title: "Kamera")
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 10)
-                .padding(.horizontal, 8)
-                .frame(width: 82)
-                .background(.ultraThinMaterial)
-                .transition(.move(edge: .leading).combined(with: .opacity))
-                Rectangle()
-                    .fill(Color.wdBorder.opacity(0.6))
-                    .frame(width: 0.5)
-                    .ignoresSafeArea()
-            }
-            tabContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// Yatayda solda dikey cam sekme çubuğu.
+    private var landscapeTabBar: some View {
+        VStack(spacing: 4) {
+            tabButton(0, title: "Dock")
+            tabButton(1, title: "Ekran")
+            tabButton(2, title: "Kontrol")
+            tabButton(3, title: "Kamera")
+            Spacer(minLength: 0)
         }
-        .background(Color.wdBackground.ignoresSafeArea())
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .frame(width: 82)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(.ultraThinMaterial)
+        .overlay(
+            Rectangle()
+                .fill(Color.wdBorder.opacity(0.6))
+                .frame(width: 0.5),
+            alignment: .trailing)
+        .transition(.move(edge: .leading).combined(with: .opacity))
     }
 
     @ViewBuilder

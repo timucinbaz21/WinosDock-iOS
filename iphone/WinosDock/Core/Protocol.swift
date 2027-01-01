@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Security
 
 /// Protokol sabitleri (Bölüm 7.1).
 enum ProtocolConstants {
@@ -121,15 +122,66 @@ enum CertificateFingerprint {
 }
 
 /// Cihaz parmak izi: SHA-256(public key + device model).
+/// Anahtar Keychain'de saklanır; uygulama yeniden kurulsa (Sideloadly ile yeni IPA) bile
+/// cihaz aynı parmak iziyle tanınır, QR kodu bir daha okutmak gerekmez.
 enum DeviceIdentity {
     private static let keyName = "winosdock.publicKey"
+    private static let keychainService = "com.winosdock.identity"
+    private static let keychainAccount = "publicKey"
 
     static var publicKey: String {
-        if let existing = UserDefaults.standard.string(forKey: keyName) { return existing }
+        if let existing = loadFromKeychain() {
+            // Eski sürümden kalan UserDefaults kopyası varsa güncelle.
+            UserDefaults.standard.set(existing, forKey: keyName)
+            return existing
+        }
+        if let legacy = UserDefaults.standard.string(forKey: keyName), !legacy.isEmpty {
+            saveToKeychain(legacy)
+            return legacy
+        }
         let key = Curve25519.Signing.PrivateKey()
         let value = key.publicKey.rawRepresentation.base64EncodedString()
+        saveToKeychain(value)
         UserDefaults.standard.set(value, forKey: keyName)
         return value
+    }
+
+    private static func loadFromKeychain() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let value = String(data: data, encoding: .utf8),
+              !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    private static func saveToKeychain(_ value: String) {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            _ = SecItemAdd(add as CFDictionary, nil)
+        }
     }
 
     static func fingerprint(deviceModel: String) -> String {
