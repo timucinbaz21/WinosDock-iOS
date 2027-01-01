@@ -1,10 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Dock sekmesi: iOS ana ekran gibi 1:1 kare simgeler. Simgeler ekrana otomatik sığar; uygulama
-/// sayısı artınca simgeler küçülür ve sütun sayısı artar, böylece tüm simgeler tek ekranda görünür.
-/// Altta medya çubuğu otomatik aşağıdadır; tutamaca tek dokunma yukarı kaydırır ve çalan parça
-/// kontrolleri şeffaf (cam) olarak Dock'un üzerine gelir. Uygulamaya çift dokunma PC'de açar.
+/// Dock sekmesi: iOS ana ekran gibi 1:1 kare simgeler. Başlık ve alt yazı yoktur; tüm simgeler
+/// ekrana otomatik sığar ve olabildiğince büyük olur, ortalanır. Altta medya çubuğu otomatik
+/// aşağıdadır; tutamaca tek dokunma yukarı kaydırır. Uygulamaya çift dokunma PC'de açar.
 struct DockView: View {
     @EnvironmentObject private var connection: ConnectionManager
     @Binding var showConnect: Bool
@@ -18,21 +17,23 @@ struct DockView: View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
                 Color.wdBackground.ignoresSafeArea()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        header
-                        if connection.state != .paired {
+                VStack(spacing: 8) {
+                    header
+                    if connection.state != .paired {
+                        ScrollView {
                             offlineCard
-                        } else {
-                            appGrid(
-                                availableWidth: max(200, geo.size.width - 40),
-                                availableHeight: max(200, geo.size.height - 200))
+                                .padding(.horizontal, 20)
+                                .padding(.top, 8)
                         }
+                    } else {
+                        appGrid(
+                            availableWidth: max(160, geo.size.width - 16),
+                            availableHeight: max(160, geo.size.height - 100))
+                            .padding(.horizontal, 8)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .padding(.bottom, 92)
                 }
+                .padding(.top, 4)
+                .padding(.bottom, 44)
                 mediaSheet
             }
         }
@@ -46,9 +47,6 @@ struct DockView: View {
 
     private var header: some View {
         HStack(alignment: .center) {
-            Text("Dock")
-                .font(.largeTitle.bold())
-                .foregroundColor(.wdText)
             Spacer()
             Button {
                 showHelp = true
@@ -59,6 +57,7 @@ struct DockView: View {
             }
             .buttonStyle(.plain)
         }
+        .padding(.horizontal, 8)
     }
 
     private var offlineCard: some View {
@@ -94,26 +93,30 @@ struct DockView: View {
     }
 
     /// Uygulama sayısına ve ekran boyutuna göre simgelerin hepsi ekrana sığacak düzeni seçer.
+    /// Amaç en büyük 1:1 kare simgedir; simgeler ekranı olabildiğince doldurur.
     private func dockGridMetrics(count: Int, width: CGFloat, height: CGFloat) -> DockGridMetrics {
-        let rowSpacing: CGFloat = 16
-        let labelHeight: CGFloat = 28
-        var best = DockGridMetrics(columns: 4, iconSize: 0, columnSpacing: 16, rowSpacing: rowSpacing)
+        let rowSpacing: CGFloat = 14
+        let labelHeight: CGFloat = 24
+        let labelSpacing: CGFloat = 6
+        let maxIcon: CGFloat = 170
+        var best = DockGridMetrics(columns: 1, iconSize: 0, columnSpacing: 16, rowSpacing: rowSpacing)
         guard count > 0 else { return best }
-        let minColumns = min(count, count <= 2 ? count : 3)
-        let maxColumns = min(10, max(minColumns, count))
-        for columns in minColumns...maxColumns {
-            let columnSpacing: CGFloat = columns <= 6 ? 16 : 10
+        var bestScore: CGFloat = -1
+        let maxColumns = min(10, count)
+        for columns in 1...maxColumns {
+            let columnSpacing: CGFloat = columns <= 4 ? 16 : 10
             let rows = Int(ceil(Double(count) / Double(columns)))
             let widthSize = (width - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns)
-            let heightSize = (height - CGFloat(rows - 1) * rowSpacing) / CGFloat(rows) - labelHeight
-            // Büyük simgeler için üst sınır 150; ekrana sığmıyorsa sütun sayısı artar.
-            let size = min(150, max(0, min(widthSize, heightSize)))
-            if size > best.iconSize {
+            let heightSize = (height - CGFloat(rows - 1) * rowSpacing) / CGFloat(rows) - labelHeight - labelSpacing
+            let raw = min(widthSize, heightSize)
+            guard raw > 0 else { continue }
+            let size = min(maxIcon, raw)
+            // Son satırda tek simge kalıyorsa düzeni biraz geri plana at; dengeli ızgarayı seç.
+            let orphan = count > columns && count % columns == 1
+            let score = size * (orphan ? 0.94 : 1.0)
+            if score > bestScore {
+                bestScore = score
                 best = DockGridMetrics(columns: columns, iconSize: size, columnSpacing: columnSpacing, rowSpacing: rowSpacing)
-            }
-            // Az sütunla (büyük simgeyle) rahat sığıyorsa onu seç; sığmıyorsa sütun artır.
-            if size >= 96 {
-                break
             }
         }
         return best
@@ -122,8 +125,9 @@ struct DockView: View {
     private func appGrid(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
         let apps = connection.dockApps
         let metrics = dockGridMetrics(count: apps.count, width: availableWidth, height: availableHeight)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: metrics.columnSpacing), count: metrics.columns)
-        return VStack(alignment: .leading, spacing: 12) {
+        let iconSize = max(18, metrics.iconSize)
+        let columns = Array(repeating: GridItem(.fixed(iconSize), spacing: metrics.columnSpacing), count: metrics.columns)
+        return VStack(spacing: 0) {
             if apps.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.grid.2x2")
@@ -143,15 +147,12 @@ struct DockView: View {
             } else {
                 LazyVGrid(columns: columns, spacing: metrics.rowSpacing) {
                     ForEach(apps) { app in
-                        appTile(app, iconSize: max(18, metrics.iconSize))
+                        appTile(app, iconSize: iconSize)
                     }
                 }
             }
-            Text("Uygulamayı PC'de açmak için simgeye çift dokun.")
-                .font(.caption2)
-                .foregroundColor(.wdFaint)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     private func appTile(_ app: DockApp, iconSize: CGFloat) -> some View {
